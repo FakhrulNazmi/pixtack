@@ -3,3 +3,4 @@
 
 # Tester zip (rebuild it; see README "Sharing a test build")
 /dist/*.zip
+/docs/
