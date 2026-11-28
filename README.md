@@ -122,8 +122,8 @@ Pins whatever is on the clipboard: an image as is, a color code (`#FF5733`,
 To let someone test Pixtack without GitHub or Rust:
 
 1. `cargo build --release`
-2. Zip `target/release/pixtack.exe` together with `dist/HOW-TO-TEST.txt` and send the zip
-   (email, Google Drive, WhatsApp, USB stick...). The exe is a single file, about 5 MB,
+2. Zip `target/release/pixtack.exe` together with `dist/HOW-TO-TEST.txt`, `LICENSE` and
+   `THIRD-PARTY.md`, and send the zip (email, Google Drive, WhatsApp, USB stick...). The exe is a single file, about 5 MB,
    with nothing to install.
 3. The tester unzips it, double-clicks `pixtack.exe`, and follows the text file.
 
@@ -141,6 +141,17 @@ Things testers may run into:
 - [docs/plan.md](docs/plan.md): what's next, in order
 - [docs/Comparison.md](docs/Comparison.md): performance and features compared with Snipaste, PixPin, ShareX, Flameshot and the Snipping Tool
 - [docs/notes.md](docs/notes.md): development notes, implementation details, test checklist
+
+## Licence
+
+Pixtack is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE), version 3 or (at your option) any later version.
+In short: anyone may use, share and change it, and anyone who shares a changed version
+must share its source code under the same licence.
+
+It's built on open-source Rust crates and fonts under their own (GPL-compatible) licences;
+see [THIRD-PARTY.md](THIRD-PARTY.md). After changing dependencies, regenerate that file
+with `python scripts/third_party.py`.
 
 ## How it's built
 

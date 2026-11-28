@@ -40,6 +40,11 @@ QUIT
 ----
 Right-click the blue tray icon -> Quit.
 
+LICENCE
+-------
+Pixtack is free, open-source software under the GNU GPL v3 or later
+(see LICENSE). THIRD-PARTY.md lists the libraries it's built with.
+
 PLEASE TELL ME
 --------------
 - What didn't work, or what confused you (a screenshot helps!)

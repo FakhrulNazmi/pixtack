@@ -3,6 +3,7 @@ name = "pixtack"
 version = "0.1.0"
 edition = "2021"
 description = "A small Snipaste-style screenshot, annotate and pin tool"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1"
