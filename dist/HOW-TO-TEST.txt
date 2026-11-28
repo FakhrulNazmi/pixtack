@@ -1,0 +1,48 @@
+snip - screenshot tool (test version)
+=====================================
+
+Thanks for testing! Nothing to install: snip.exe is the whole app.
+
+START
+-----
+1. Unzip, then double-click snip.exe.
+2. If Windows says "Windows protected your PC":
+   click "More info", then "Run anyway". (The app isn't signed yet.)
+3. A small blue icon appears near the clock, bottom-right.
+   If you don't see it, click the ^ arrow next to the clock.
+   snip is now running in the background.
+
+TAKE A SCREENSHOT
+-----------------
+- Press F1 (or left-click the blue tray icon).
+- Hover over a window and click to capture it, or drag to select any area.
+- Draw on it with the tools under the selection: rectangle, arrow, pen,
+  text, mosaic/blur (to hide private info). Mouse wheel = thicker/thinner.
+- The icons on the right: undo, redo, scrolling capture, pin, save, cancel, copy.
+- Enter = copy to clipboard (paste into Word, chat, email...)
+  Ctrl+S = save as PNG.   F3 = pin it on screen.   Esc = cancel.
+
+PIN (KEEP AN IMAGE ON TOP OF EVERYTHING)
+----------------------------------------
+- F3 in the editor pins your selection. F3 outside the editor pins whatever
+  you last copied (an image, a color code like #FF5733, or any text).
+- Drag a pin to move it, mouse wheel to zoom, Esc or double-click to close.
+- Right-click a pin -> Edit to draw on it again.
+
+LONG PAGES (SCROLLING CAPTURE)
+------------------------------
+- Select the area, click the scroll icon (page with a down arrow).
+- Scroll the page slowly with the mouse wheel. If it says "Too fast",
+  scroll back up a little.
+- Press Copy, Save or Pin on the small panel.
+
+QUIT
+----
+Right-click the blue tray icon -> Quit.
+
+PLEASE TELL ME
+--------------
+- What didn't work, or what confused you (a screenshot helps!)
+- Your Windows version and display scaling
+  (Settings -> System -> Display -> Scale, e.g. 100%, 125%, 150%)
+- Whether you have more than one monitor

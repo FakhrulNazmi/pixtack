@@ -1,0 +1,169 @@
+# snip — a Snipaste-style screenshot tool in Rust
+
+Capture a region, mark it up, then copy, save or pin it on top of your other windows.
+Also: scrolling capture of long pages, pinning the clipboard, and re-editing pins.
+
+## Quick start (Windows)
+
+Double-click `snip.exe`. A blue tray icon appears near the clock (look under the **^**
+arrow if Windows hides it). snip now waits in the background:
+
+- **F1**: take a screenshot
+- **F3**: pin whatever is on the clipboard (or, inside the editor, pin the selection)
+- **Tray icon**: left-click = screenshot; right-click = Capture, Pin clipboard, Restart, Quit
+
+The first time, Windows SmartScreen may say "Windows protected your PC" because the
+exe isn't signed. Click **More info → Run anyway**.
+
+## Build & run
+
+```bash
+cargo build --release            # → target/release/snip.exe
+cargo run --release              # start in the background (tray icon, F1 / F3)
+cargo run --release -- capture   # take one screenshot right now
+```
+
+On Windows the C runtime is built into the exe (`.cargo/config.toml`), so `snip.exe`
+runs on its own on another PC with no installer. See [Sharing a test build](#sharing-a-test-build).
+
+Linux needs a few system libraries first (Debian/Ubuntu):
+
+```bash
+sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
+                 libwayland-dev libegl-dev libgtk-3-dev
+```
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `snip` / `snip daemon` | stay in the background: F1 capture, F3 pin clipboard, tray icon (Windows) |
+| `snip capture` | take one screenshot and open the editor |
+| `snip pin <file.png> [x y]` | pin an image (optionally at x, y) |
+| `snip pin-clipboard` | pin the clipboard (image, color code or text) |
+
+## Controls
+
+**Choosing what to capture**
+
+| Action | Key / mouse |
+|---|---|
+| Pick a monitor | move the mouse to it before pressing F1 |
+| Capture a window | hover to highlight it, click to take it (empty desktop = whole screen) |
+| Select region | drag |
+| Color picker | magnifier follows the cursor; **C** copies the color, **Shift** switches HEX / RGB |
+| Cancel | Esc or right-click |
+
+**Editing** (after a region is chosen)
+
+The drawing tools are in the bar under the selection. The action icons (undo, redo,
+scroll, pin, save, cancel, copy) are in a column to the right of it. Hover an icon to
+see its name and shortcut.
+
+| Action | Key / mouse |
+|---|---|
+| Resize region | drag the white squares on its edges/corners |
+| Move region | **Move** tool (default), drag inside |
+| Nudge region | arrow keys = 1 px, Shift+arrows = 10 px |
+| Resize by pixel | Ctrl+arrows (Shift for 10 px) |
+| Shapes | Rect / Line / Arrow / Pen / Marker, drag inside the region |
+| Bend a line or arrow | drag the white dot in its middle |
+| Move a mark | drag it (works with any tool; a dashed box shows what's under the mouse) |
+| Delete / nudge a mark | click it, then Delete (or Backspace) / arrow keys |
+| Edit existing text | **Text** tool, click the text |
+| Text | **Text** tool, click and type; Enter = new line, Esc or click away to finish |
+| Hide info | **Mosaic** or **Blur**, drag over the area (slider = strength) |
+| Change size | mouse wheel (thickness, text size, or mosaic/blur strength), also right after drawing |
+| Resize / recolor a mark | the mark you just drew stays selected (blue dashed box); click any other mark to select it. Then the mouse wheel, size slider or color button change it. Click empty space to deselect |
+| Color picker while editing | hold **Alt** to show the magnifier, Alt+C to copy |
+| Undo / Redo | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); moves, bends, deletes and text edits too |
+| Copy & close | Enter, Ctrl+C, or double-click |
+| Save as PNG | Ctrl+S |
+| Pin to screen | F3 |
+| Scrolling capture | **Scroll** icon (see below) |
+| Cancel | Esc or right-click |
+
+Clicking the active tool again switches back to **Move**.
+
+**Scrolling capture**
+
+Select the area, click the **Scroll** icon, then scroll the window yourself with the
+mouse wheel. A small panel next to the area shows the size so far; finish with
+Copy / Save / Pin (Enter = Copy, Esc = cancel).
+
+- Fixed parts of a page (sticky header, sidebar, cookie bar) are recognised. A fixed
+  footer is added once at the end. A fixed sidebar inside the selection will repeat down
+  the image, so select only the part that scrolls for the cleanest result.
+- "Too fast" means it lost track: scroll back up a little and it recovers.
+- Only grows downward. Max height 16,000 px.
+
+**Pinned image**
+
+| Action | Key / mouse |
+|---|---|
+| Move | drag |
+| Zoom | scroll wheel |
+| Edit (annotate the pin) | right-click → **Edit**, or Ctrl+E |
+| Copy / Save / Reset zoom / Close | right-click menu |
+| Copy | Ctrl+C |
+| Close | Esc or double-click |
+
+**Edit** reopens the pin in the editor at the same spot, already selected. An image too
+big for the screen (e.g. a scrolling capture) opens at real size on a dark background:
+the **mouse wheel scrolls** it and **Ctrl + wheel** changes the tool size.
+
+**F3 outside the editor**
+
+Pins whatever is on the clipboard: an image as is, a color code (`#FF5733`,
+`rgb(255, 87, 51)`) as a swatch, any other text as a small note.
+
+## Sharing a test build
+
+To let someone test snip without GitHub or Rust:
+
+1. `cargo build --release`
+2. Zip `target/release/snip.exe` together with `dist/HOW-TO-TEST.txt` and send the zip
+   (email, Google Drive, WhatsApp, USB stick...). The exe is a single file, about 5 MB,
+   with nothing to install.
+3. The tester unzips it, double-clicks `snip.exe`, and follows the text file.
+
+Things testers may run into:
+- **SmartScreen** ("Windows protected your PC"): More info → Run anyway. This shows for
+  any unsigned exe; only a paid code-signing certificate removes it.
+- **Antivirus**: some antivirus tools are suspicious of unsigned apps with global hotkeys
+  and screen capture. Allowing the file fixes it.
+- **Email filters** often block `.exe` attachments, even inside a zip. Use a file-sharing
+  link instead.
+- To quit: right-click the tray icon → Quit.
+
+## How it's built
+
+| File | Job |
+|---|---|
+| `main.rs` | commands, Windows DPI setup |
+| `editor.rs` | full-screen overlay: selection, tools, magnifier, toolbars, pin editing, tall-image mode |
+| `raster.rs` | burns annotations into the exported pixels; clipboard note/swatch images |
+| `pin.rs` | borderless always-on-top image window, clipboard pinning |
+| `output.rs` | clipboard, PNG save dialog, starting pins and the editor |
+| `scroll.rs` | scrolling capture: control panel + stitching |
+| `hotkey.rs` | background mode: F1 / F3 hotkeys, tray icon |
+
+Crates: `eframe`/`egui` (UI), `xcap` (capture), `arboard` (clipboard), `rfd` (file dialog),
+`image` (PNG), `global-hotkey` (F1/F3), `tray-icon` (tray, Windows), `device_query`
+(mouse position, F3 inside the editor), `ab_glyph` (text in exported images).
+
+Tests: `cargo test` (marks: hit-testing, moving, undo/redo, text re-editing).
+
+Debugging scrolling capture: set `SNIP_SCROLL_DEBUG=<folder>` to save every frame, a log
+of the stitcher's decisions and the stitched result.
+
+## Known limits
+
+- Multi-monitor: F1 captures the monitor the mouse is on (a selection can't span two
+  monitors). With mixed display scaling, pins may land a few pixels off.
+- Background mode works on Windows and Linux/X11; the tray icon is Windows only. On macOS
+  (and Wayland), bind `snip capture` to a key in your system shortcut settings instead.
+- Window detection uses the OS window list; on Windows a few hidden system windows may
+  get highlighted.
+- Errors are not shown anywhere yet (there's no console in release builds).
+- After rebuilding, use tray → **Restart** so the background process runs the new exe.

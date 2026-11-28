@@ -1,0 +1,2463 @@
+//! The full-screen capture overlay: select a region, adjust it, annotate,
+//! then copy / save / pin. Mirrors Snipaste's F1 flow.
+
+use crate::output::{self, Shot};
+use crate::raster;
+use anyhow::{anyhow, Result};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Key, Painter, Pos2, Rect, Stroke,
+    TextureHandle, TextureOptions, Vec2,
+};
+use std::sync::{Arc, Mutex};
+
+const ACCENT: Color32 = Color32::from_rgb(0, 174, 255);
+const HANDLE_RADIUS: f32 = 6.0; // bend dot on lines/arrows
+const GRIP: f32 = 4.0; // half-size of the selection's resize squares
+// Tall-image mode margins (points): above the image, below it (bottom toolbar),
+// and on each side (icon column).
+const TALL_TOP: f32 = 16.0;
+const TALL_BOTTOM: f32 = 64.0;
+const TALL_SIDE: f32 = 70.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Select, // drag inside the region to move it
+    Rect,
+    Line,
+    Arrow,
+    Pen,
+    Marker,
+    Text,
+    Mosaic,
+    Blur,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Effect {
+    Mosaic,
+    Blur,
+}
+
+#[derive(Clone, PartialEq)]
+enum Mark {
+    Rect {
+        a: Pos2,
+        b: Pos2,
+        color: Color32,
+        width: f32,
+    },
+    /// A line or arrow from `a` to `b` that passes through `mid`.
+    /// Dragging `mid` off-centre bends it into a smooth curve.
+    Line {
+        a: Pos2,
+        b: Pos2,
+        mid: Pos2,
+        arrow: bool,
+        color: Color32,
+        width: f32,
+    },
+    Pen {
+        points: Vec<Pos2>,
+        color: Color32,
+        width: f32,
+    },
+    Text {
+        pos: Pos2,
+        text: String,
+        color: Color32,
+        size: f32,
+    },
+    /// Mosaic / blur are baked into the pixels (see `rebuild_effects`).
+    Effect {
+        a: Pos2,
+        b: Pos2,
+        kind: Effect,
+        strength: f32,
+    },
+}
+
+/// Which sides of the selection a resize grip moves.
+#[derive(Clone, Copy)]
+struct Edges {
+    l: bool,
+    r: bool,
+    t: bool,
+    b: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Drag {
+    None,
+    Draw,
+    Bend(usize),
+    /// Moving an existing mark; `last` is the pointer position of the previous frame.
+    MoveMark { index: usize, last: Pos2 },
+    Resize(Edges),
+    Move { start: Rect, from: Pos2 },
+}
+
+struct Typing {
+    pos: Pos2,
+    text: String,
+    id: u64,
+    want_focus: bool,
+    /// Editing an existing text mark (its removal already went into the history).
+    reedit: bool,
+}
+
+struct Keys {
+    esc: bool,
+    enter: bool,
+    copy: bool,
+    save: bool,
+    pin: bool,
+    undo: bool,
+    redo: bool,
+    arrows: Vec2,
+    resize: bool,
+    big: bool,
+    pick: bool, // plain C: copy the color under the cursor
+    delete: bool,
+    shift: bool,
+    alt: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Copy,
+    Save,
+    Pin,
+    Scroll,
+}
+
+/// What to do once the overlay has closed.
+enum Done {
+    Image(Action, Shot),
+    Pin(Shot, Pos2), // with its top-left in desktop points
+    Scroll(crate::scroll::Job),
+    Text(String), // a picked color
+}
+
+type Outcome = Arc<Mutex<Option<Done>>>;
+
+/// xcap's getters return plain values in some versions and `Result`s in
+/// others; this accepts either so the code builds against both.
+trait Val<T> {
+    fn val(self) -> Option<T>;
+}
+macro_rules! impl_val {
+    ($($t:ty),*) => {$(
+        impl Val<$t> for $t {
+            fn val(self) -> Option<$t> { Some(self) }
+        }
+        impl<E> Val<$t> for std::result::Result<$t, E> {
+            fn val(self) -> Option<$t> { self.ok() }
+        }
+    )*};
+}
+impl_val!(i32, u32, f32, bool);
+
+/// Magnified pixels stay crisp; normal 1:1 display is unaffected.
+fn effect_strength(kind: Effect, width: f32) -> f32 {
+    match kind {
+        Effect::Mosaic => 4.0 + width * 2.0,
+        Effect::Blur => 3.0 + width * 1.5,
+    }
+}
+
+fn tex_options() -> TextureOptions {
+    TextureOptions {
+        magnification: egui::TextureFilter::Nearest,
+        minification: egui::TextureFilter::Linear,
+        ..Default::default()
+    }
+}
+
+/// Where the mouse is, in the same desktop coordinates xcap uses.
+fn cursor_position() -> Option<(i32, i32)> {
+    // device_query can panic without a display server; never let that stop a capture.
+    std::panic::catch_unwind(|| {
+        use device_query::{DeviceQuery, DeviceState};
+        DeviceState::new().get_mouse().coords
+    })
+    .ok()
+}
+
+/// One captured monitor.
+struct Capture {
+    shot: Shot,
+    /// On-screen windows in capture pixels, front-most first.
+    windows: Vec<Rect>,
+    /// The monitor's top-left in desktop points (what window positions use).
+    origin: Pos2,
+    /// The monitor's size in desktop points.
+    size: Vec2,
+    /// The monitor's top-left in xcap's own coordinates (to find it again).
+    xcap_origin: (i32, i32),
+}
+
+/// Grab the monitor under `at` (default: the mouse; falling back to the primary
+/// one), plus the windows on it, *before* any window of ours appears.
+fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
+    let point = at.or_else(cursor_position);
+    let monitor = match point.and_then(|(x, y)| xcap::Monitor::from_point(x, y).ok()) {
+        Some(m) => m,
+        None => xcap::Monitor::from_point(0, 0)?,
+    };
+    let img = monitor.capture_image()?;
+    let shot = Shot {
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
+    };
+
+    let mx: i32 = monitor.x().val().unwrap_or(0);
+    let my: i32 = monitor.y().val().unwrap_or(0);
+    let mw: u32 = monitor.width().val().unwrap_or(shot.width);
+    let mh: u32 = monitor.height().val().unwrap_or(shot.height);
+    let scale_factor: f32 = monitor.scale_factor().val().unwrap_or(1.0).max(0.1);
+
+    // macOS already reports monitors in points; elsewhere they're pixels.
+    let to_points = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        1.0 / scale_factor
+    };
+    let origin = pos2(mx as f32 * to_points, my as f32 * to_points);
+    let size = vec2(mw as f32, mh as f32) * to_points;
+
+    // Window coords may be points (macOS) while the capture is pixels.
+    let ratio = shot.width as f32 / mw.max(1) as f32;
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(shot.width as f32, shot.height as f32));
+
+    let windows = xcap::Window::all()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|w| {
+            if w.is_minimized().val().unwrap_or(false) {
+                return None;
+            }
+            let x: i32 = w.x().val()?;
+            let y: i32 = w.y().val()?;
+            let ww: u32 = w.width().val()?;
+            let wh: u32 = w.height().val()?;
+            // Relative to this monitor; windows on other monitors fall outside `bounds`.
+            let r = Rect::from_min_size(
+                pos2((x - mx) as f32 * ratio, (y - my) as f32 * ratio),
+                vec2(ww as f32 * ratio, wh as f32 * ratio),
+            )
+            .intersect(bounds);
+            (r.width() >= 40.0 && r.height() >= 40.0).then_some(r)
+        })
+        .collect();
+
+    Ok(Capture {
+        shot,
+        windows,
+        origin,
+        size,
+        xcap_origin: (mx, my),
+    })
+}
+
+pub fn run() -> Result<()> {
+    run_with(capture_screen(None)?, None, false)
+}
+
+/// Edit a pinned image: `snip edit <file.png> <x> <y>`, where x, y is the pin's
+/// top-left in physical desktop pixels. The image is laid over a fresh capture of
+/// that spot and pre-selected, so the editor opens straight into annotation.
+pub fn run_edit(args: &[String]) -> Result<()> {
+    let (Some(path), Some(x), Some(y)) = (args.first(), args.get(1), args.get(2)) else {
+        return Err(anyhow!("usage: snip edit <image.png> <x> <y>"));
+    };
+    let (x, y): (i32, i32) = (x.parse()?, y.parse()?);
+    let path = std::path::Path::new(path);
+    let img = output::load_png(path)?;
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(output::PIN_PREFIX))
+    {
+        let _ = std::fs::remove_file(path);
+    }
+
+    // Give the pin window a moment to disappear before capturing.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let mut cap = capture_screen(Some((x + 1, y + 1)))?;
+
+    let (ox, oy) = (x - cap.xcap_origin.0, y - cap.xcap_origin.1);
+    let (sw, sh) = (cap.shot.width as i32, cap.shot.height as i32);
+    let fits = ox >= 0 && oy >= 0 && ox + img.width as i32 <= sw && oy + img.height as i32 <= sh;
+    if !fits {
+        // Too big for the screen (e.g. a scrolling capture): edit the image on its
+        // own, shown at real size, and let the mouse wheel scroll through it.
+        let (w, h) = (img.width as f32, img.height as f32);
+        cap.shot = img;
+        cap.windows.clear();
+        return run_with(cap, Some([0.0, 0.0, w, h]), true);
+    }
+
+    // Paste the pinned image where the pin was.
+    let (x0, y0) = (ox.max(0), oy.max(0));
+    let (x1, y1) = ((ox + img.width as i32).min(sw), (oy + img.height as i32).min(sh));
+    if x1 - x0 < 2 || y1 - y0 < 2 {
+        return Err(anyhow!("the pin is not on a visible monitor"));
+    }
+    for row in y0..y1 {
+        let src = (((row - oy) * img.width as i32 + (x0 - ox)) * 4) as usize;
+        let dst = ((row * sw + x0) * 4) as usize;
+        let n = ((x1 - x0) * 4) as usize;
+        cap.shot.rgba[dst..dst + n].copy_from_slice(&img.rgba[src..src + n]);
+    }
+    run_with(cap, Some([x0 as f32, y0 as f32, x1 as f32, y1 as f32]), false)
+}
+
+#[cfg(windows)]
+const EDITOR_MUTEX: &str = r"Local\snip-editor-open";
+
+#[cfg(windows)]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Is an editor open in any snip process? (Lets the daemon leave F3 to it.)
+/// Windows only for now; elsewhere the daemon only knows about editors it started.
+pub fn editor_is_open() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::OpenMutexW;
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        let h = OpenMutexW(SYNCHRONIZE, 0, wide(EDITOR_MUTEX).as_ptr());
+        if !h.is_null() {
+            CloseHandle(h);
+            return true;
+        }
+    }
+    false
+}
+
+/// `preset`: a region (capture pixels) to select and start editing right away.
+/// `tall`: the image isn't a screen capture but one to edit on its own (larger than
+/// the screen); it's shown at real size on a dark background and scrolls.
+fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
+    // Marks "an editor is open" until this process exits (Windows frees it then).
+    #[cfg(windows)]
+    let _marker = unsafe {
+        windows_sys::Win32::System::Threading::CreateMutexW(
+            std::ptr::null(),
+            0,
+            wide(EDITOR_MUTEX).as_ptr(),
+        )
+    };
+    let outcome: Outcome = Arc::new(Mutex::new(None));
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("snip")
+            // Cover the captured monitor exactly. `with_fullscreen(true)` is not
+            // applied at creation on Windows, which left a small 400x300 window.
+            .with_inner_size(cap.size)
+            .with_position(cap.origin)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop),
+        ..Default::default()
+    };
+
+    let app_outcome = outcome.clone();
+    eframe::run_native(
+        "snip",
+        options,
+        Box::new(move |_cc| {
+            let mut editor = Editor::new(
+                cap.shot,
+                cap.windows,
+                cap.origin,
+                cap.xcap_origin,
+                app_outcome,
+            );
+            editor.preset = preset;
+            editor.tall = tall.then_some(0.0);
+            Ok(Box::new(editor))
+        }),
+    )
+    .map_err(|e| anyhow!("window error: {e}"))?;
+
+    // The overlay is gone now, so dialogs/clipboard won't fight with it.
+    let result = outcome.lock().unwrap().take();
+    match result {
+        Some(Done::Image(Action::Copy, img)) => output::copy_to_clipboard(&img)?,
+        Some(Done::Image(Action::Save, img)) => output::save_dialog(&img)?,
+        Some(Done::Image(Action::Pin, img)) => output::spawn_pin(&img, None)?,
+        Some(Done::Pin(img, at)) => output::spawn_pin(&img, Some((at.x, at.y)))?,
+        Some(Done::Text(text)) => output::copy_text(&text)?,
+        Some(Done::Scroll(job)) => job.spawn()?,
+        // Scroll is always turned into Done::Scroll before the overlay closes.
+        Some(Done::Image(Action::Scroll, _)) => {}
+        None => {}
+    }
+    Ok(())
+}
+
+struct Editor {
+    original: Shot, // untouched capture
+    shot: Shot,     // capture with mosaic/blur applied
+    texture: Option<TextureHandle>,
+    effects_dirty: bool,
+    effects_built_at: f64, // when mosaic/blur were last re-applied (throttles live drags)
+    outcome: Outcome,
+
+    // Mapping from egui points to screenshot pixels.
+    origin: Pos2,
+    scale: f32,
+
+    selection: Option<Rect>,
+    editing: bool,
+
+    tool: Tool,
+    color: Color32,
+    width: f32,
+    marks: Vec<Mark>,
+    /// Undo history: snapshots of `marks` before each change, and the redo side.
+    history: Vec<Vec<Mark>>,
+    future: Vec<Vec<Mark>>,
+    /// The mark last clicked or moved (Delete removes it, arrow keys nudge it).
+    picked: Option<usize>,
+    /// Time of the last size/colour change to the picked mark; changes within
+    /// a short burst (wheel notches, slider drag) share one undo step.
+    restyled_at: f64,
+    current: Option<Mark>,
+    drag: Drag,
+    typing: Option<Typing>,
+    text_counter: u64,
+
+    windows: Vec<Rect>, // in capture pixels, front-most first
+    color_hex: bool,    // magnifier shows #RRGGBB (true) or RGB(r, g, b)
+    prev_shift: bool,
+    size_hint_until: f64,   // show the size indicator until this time
+    screen_origin: Pos2,    // this monitor's top-left in desktop points
+    monitor_xy: (i32, i32), // this monitor's top-left in xcap coordinates
+    preset: Option<[f32; 4]>, // region (capture pixels) to select on the first frame
+    // F3 is a global hotkey of the daemon, so the key never reaches this window;
+    // read the keyboard state directly instead.
+    keyboard: Option<device_query::DeviceState>,
+    f3_down: bool,
+    /// Tall-image mode: how far the image is scrolled up, in points.
+    tall: Option<f32>,
+}
+
+impl Editor {
+    fn new(
+        shot: Shot,
+        windows: Vec<Rect>,
+        screen_origin: Pos2,
+        monitor_xy: (i32, i32),
+        outcome: Outcome,
+    ) -> Self {
+        Self {
+            original: shot.clone(),
+            shot,
+            texture: None,
+            effects_dirty: false,
+            effects_built_at: f64::NEG_INFINITY,
+            outcome,
+            origin: Pos2::ZERO,
+            scale: 1.0,
+            selection: None,
+            editing: false,
+            tool: Tool::Select,
+            color: Color32::from_rgb(255, 40, 40),
+            width: 3.0,
+            marks: Vec::new(),
+            history: Vec::new(),
+            future: Vec::new(),
+            picked: None,
+            restyled_at: f64::NEG_INFINITY,
+            current: None,
+            drag: Drag::None,
+            typing: None,
+            text_counter: 0,
+            windows,
+            color_hex: true,
+            prev_shift: false,
+            screen_origin,
+            monitor_xy,
+            size_hint_until: 0.0,
+            preset: None,
+            // device_query can panic without a display server.
+            keyboard: std::panic::catch_unwind(device_query::DeviceState::new).ok(),
+            f3_down: true, // ignore an F3 that is already held when we open
+            tall: None,
+        }
+    }
+
+    /// Move everything that is stored in screen points (selection, marks, text
+    /// being typed) by `d`, so it stays attached to the image when it scrolls.
+    fn pan(&mut self, d: Vec2) {
+        let shift_mark = |m: &mut Mark| translate_mark(m, d);
+        self.marks.iter_mut().for_each(shift_mark);
+        self.history.iter_mut().flatten().for_each(shift_mark);
+        self.future.iter_mut().flatten().for_each(shift_mark);
+        if let Drag::MoveMark { last, .. } = &mut self.drag {
+            *last += d;
+        }
+        if let Some(m) = self.current.as_mut() {
+            shift_mark(m);
+        }
+        if let Some(t) = self.typing.as_mut() {
+            t.pos += d;
+        }
+        if let Some(sel) = self.selection.as_mut() {
+            *sel = sel.translate(d);
+        }
+        if let Drag::Move { start, .. } = &mut self.drag {
+            *start = start.translate(d);
+        }
+    }
+
+    /// True once per F3 press, even when another program swallowed the key event.
+    fn poll_f3(&mut self, ctx: &egui::Context) -> bool {
+        use device_query::{DeviceQuery, Keycode};
+        let Some(kb) = &self.keyboard else {
+            return false;
+        };
+        let down = kb.get_keys().contains(&Keycode::F3);
+        let pressed = down && !self.f3_down;
+        self.f3_down = down;
+        // No window event arrives for a swallowed key, so keep checking.
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        pressed
+    }
+
+    /// Image pixels per point in tall mode: 1:1 physical pixels, or narrower
+    /// if the image is wider than the screen (leaving room for the icon column).
+    fn tall_scale(&self, ctx: &egui::Context) -> f32 {
+        let room = (ctx.screen_rect().width() - 2.0 * TALL_SIDE).max(100.0);
+        ctx.pixels_per_point().max(self.shot.width as f32 / room)
+    }
+
+    fn text_size(&self) -> f32 {
+        10.0 + self.width * 3.0
+    }
+
+    fn finish(&mut self, ctx: &egui::Context, action: Option<Action>) {
+        self.commit_text();
+        if self.effects_dirty {
+            self.rebuild_effects(ctx);
+        }
+        if let (Some(action), Some(sel)) = (action, self.selection) {
+            // Where the selection sits on the desktop, in points.
+            let at = self.screen_origin + (sel.min - self.origin);
+            let done = match action {
+                Action::Scroll => {
+                    let (x0, y0, x1, y1) = self.px_rect(sel);
+                    let screen = ctx.screen_rect();
+                    Done::Scroll(crate::scroll::Job {
+                        monitor: self.monitor_xy,
+                        px: [x0, y0, x1, y1],
+                        area: [at.x, at.y, sel.width(), sel.height()],
+                        screen: [
+                            self.screen_origin.x,
+                            self.screen_origin.y,
+                            screen.width(),
+                            screen.height(),
+                        ],
+                    })
+                }
+                Action::Pin => Done::Pin(self.render(), at),
+                _ => Done::Image(action, self.render()),
+            };
+            *self.outcome.lock().unwrap() = Some(done);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Push the current size into the mark being drawn, so scrolling mid-stroke works.
+    fn apply_width_to_current(&mut self) {
+        let w = self.width;
+        match self.current.as_mut() {
+            Some(Mark::Rect { width, .. }) | Some(Mark::Line { width, .. }) => *width = w,
+            // The marker is the translucent pen and is drawn 4x wider.
+            Some(Mark::Pen { width, color, .. }) => {
+                *width = if color.a() < 255 { w * 4.0 } else { w }
+            }
+            Some(Mark::Effect { kind, strength, .. }) => *strength = effect_strength(*kind, w),
+            _ => {}
+        }
+    }
+
+    /// Little preview next to the cursor while the size is being changed.
+    fn draw_size_hint(&self, ctx: &egui::Context, hover: Pos2) {
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::new("snip-size-hint"),
+        ));
+        let (diameter, label) = match self.tool {
+            Tool::Text => (self.text_size(), format!("{:.0} pt", self.text_size())),
+            Tool::Marker => (self.width * 4.0, format!("{:.1}", self.width)),
+            Tool::Mosaic | Tool::Blur => (
+                self.width * 2.0 + 6.0,
+                format!("strength {:.1}", self.width),
+            ),
+            _ => (self.width, format!("{:.1}", self.width)),
+        };
+        let c = hover + vec2(diameter / 2.0 + 22.0, -diameter / 2.0 - 14.0);
+        let dot = if matches!(self.tool, Tool::Mosaic | Tool::Blur | Tool::Text) {
+            Color32::from_gray(230)
+        } else {
+            self.color
+        };
+        p.circle(
+            c,
+            diameter / 2.0 + 2.0,
+            Color32::from_black_alpha(160),
+            Stroke::NONE,
+        );
+        p.circle_filled(c, (diameter / 2.0).max(1.0), dot);
+        let at = c + vec2(diameter / 2.0 + 8.0, 0.0);
+        let font = FontId::proportional(12.0);
+        p.text(
+            at + vec2(1.0, 1.0),
+            Align2::LEFT_CENTER,
+            &label,
+            font.clone(),
+            Color32::BLACK,
+        );
+        p.text(at, Align2::LEFT_CENTER, &label, font, Color32::WHITE);
+    }
+
+    fn finish_color(&mut self, ctx: &egui::Context, text: String) {
+        *self.outcome.lock().unwrap() = Some(Done::Text(text));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    // ---------- window detection & color picking ----------
+
+    /// The front-most window under `p` (in egui points), if any.
+    fn window_at(&self, p: Pos2) -> Option<Rect> {
+        let (s, o) = (self.scale, self.origin);
+        self.windows
+            .iter()
+            .map(|r| Rect::from_min_max(o + r.min.to_vec2() / s, o + r.max.to_vec2() / s))
+            .find(|r| r.contains(p))
+    }
+
+    /// Capture pixel under a point, clamped to the image.
+    fn pixel_at(&self, p: Pos2) -> (u32, u32) {
+        let x = ((p.x - self.origin.x) * self.scale).floor().max(0.0) as u32;
+        let y = ((p.y - self.origin.y) * self.scale).floor().max(0.0) as u32;
+        (x.min(self.shot.width - 1), y.min(self.shot.height - 1))
+    }
+
+    fn color_text(&self, x: u32, y: u32) -> String {
+        let i = ((y * self.shot.width + x) * 4) as usize;
+        let [r, g, b] = [
+            self.shot.rgba[i],
+            self.shot.rgba[i + 1],
+            self.shot.rgba[i + 2],
+        ];
+        if self.color_hex {
+            format!("#{r:02X}{g:02X}{b:02X}")
+        } else {
+            format!("RGB({r}, {g}, {b})")
+        }
+    }
+
+    /// Snipaste-style magnifier: zoomed pixels, position and color.
+    fn draw_magnifier(&self, ctx: &egui::Context, tex_id: egui::TextureId, hover: Pos2) {
+        const N: i64 = 15; // pixels across (odd, so there's a centre pixel)
+        const CELL: f32 = 8.0;
+        let size = N as f32 * CELL;
+        let info_h = 54.0;
+        let screen = ctx.screen_rect();
+
+        let (px, py) = self.pixel_at(hover);
+        let (w, h) = (self.shot.width as f32, self.shot.height as f32);
+        let half = (N / 2) as f32;
+        let uv = Rect::from_min_max(
+            pos2((px as f32 - half) / w, (py as f32 - half) / h),
+            pos2((px as f32 + half + 1.0) / w, (py as f32 + half + 1.0) / h),
+        );
+
+        let mut at = hover + vec2(20.0, 20.0);
+        if at.x + size > screen.max.x {
+            at.x = hover.x - 20.0 - size;
+        }
+        if at.y + size + info_h > screen.max.y {
+            at.y = hover.y - 20.0 - size - info_h;
+        }
+        let mag = Rect::from_min_size(at, vec2(size, size));
+        let info = Rect::from_min_size(pos2(at.x, mag.max.y), vec2(size, info_h));
+
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::new("snip-magnifier"),
+        ));
+        p.rect_filled(
+            mag.union(info).expand(1.0),
+            0.0,
+            Color32::from_black_alpha(220),
+        );
+        p.image(tex_id, mag, uv, Color32::WHITE);
+
+        // Crosshair through the centre pixel.
+        let tint = Color32::from_rgba_unmultiplied(0, 174, 255, 70);
+        let c0 = at + vec2(half * CELL, half * CELL);
+        p.rect_filled(
+            Rect::from_min_size(pos2(mag.min.x, c0.y), vec2(size, CELL)),
+            0.0,
+            tint,
+        );
+        p.rect_filled(
+            Rect::from_min_size(pos2(c0.x, mag.min.y), vec2(CELL, size)),
+            0.0,
+            tint,
+        );
+        p.rect_stroke(
+            Rect::from_min_size(c0, vec2(CELL, CELL)),
+            0.0,
+            Stroke::new(1.0_f32, Color32::WHITE),
+        );
+        p.rect_stroke(mag, 0.0, Stroke::new(1.0_f32, ACCENT));
+
+        let i = ((py * self.shot.width + px) * 4) as usize;
+        let swatch = Color32::from_rgb(
+            self.shot.rgba[i],
+            self.shot.rgba[i + 1],
+            self.shot.rgba[i + 2],
+        );
+        let font = FontId::proportional(12.0);
+        let line = |n: f32| pos2(info.min.x + 6.0, info.min.y + 4.0 + n * 16.0);
+        p.text(
+            line(0.0),
+            Align2::LEFT_TOP,
+            format!("({px}, {py})"),
+            font.clone(),
+            Color32::WHITE,
+        );
+        let sw = Rect::from_min_size(line(1.0) + vec2(0.0, 1.0), vec2(12.0, 12.0));
+        p.rect_filled(sw, 2.0, swatch);
+        p.rect_stroke(sw, 2.0, Stroke::new(1.0_f32, Color32::WHITE));
+        p.text(
+            line(1.0) + vec2(18.0, 0.0),
+            Align2::LEFT_TOP,
+            self.color_text(px, py),
+            font.clone(),
+            Color32::WHITE,
+        );
+        p.text(
+            line(2.0),
+            Align2::LEFT_TOP,
+            "C copy  ·  Shift HEX/RGB",
+            font,
+            Color32::from_gray(170),
+        );
+    }
+
+    // ---------- history ----------
+
+    /// Remember the marks as they are now, before changing them.
+    fn snapshot(&mut self) {
+        self.history.push(self.marks.clone());
+        self.future.clear();
+    }
+
+    /// Drop the last snapshot if nothing actually changed since it (e.g. a click
+    /// on a mark without moving it).
+    fn drop_snapshot_if_unchanged(&mut self) {
+        if self.history.last() == Some(&self.marks) {
+            self.history.pop();
+        }
+    }
+
+    fn push_mark(&mut self, m: Mark) {
+        self.snapshot();
+        if matches!(m, Mark::Effect { .. }) {
+            self.effects_dirty = true;
+        }
+        self.marks.push(m);
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.history.pop() {
+            let cur = std::mem::replace(&mut self.marks, prev);
+            self.future.push(cur);
+            self.after_history_jump();
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.future.pop() {
+            let cur = std::mem::replace(&mut self.marks, next);
+            self.history.push(cur);
+            self.after_history_jump();
+        }
+    }
+
+    fn after_history_jump(&mut self) {
+        self.picked = None;
+        // Mosaic/blur live in the pixels, so rebuild them if there are any.
+        let has_effect = |ms: &[Mark]| ms.iter().any(|m| matches!(m, Mark::Effect { .. }));
+        if has_effect(&self.marks)
+            || self.history.last().is_some_and(|m| has_effect(m))
+            || self.future.last().is_some_and(|m| has_effect(m))
+        {
+            self.effects_dirty = true;
+        }
+    }
+
+    fn delete_picked(&mut self) {
+        if let Some(i) = self.picked.take().filter(|&i| i < self.marks.len()) {
+            self.snapshot();
+            if matches!(self.marks.remove(i), Mark::Effect { .. }) {
+                self.effects_dirty = true;
+            }
+        }
+    }
+
+    /// Pick mark `i` and load its size and colour into the toolbar.
+    fn pick(&mut self, i: usize) {
+        self.picked = Some(i);
+        let Some(m) = self.marks.get(i) else { return };
+        let (width, color) = match m {
+            Mark::Rect { width, color, .. } | Mark::Line { width, color, .. } => (*width, *color),
+            Mark::Pen { width, color, .. } if color.a() < 255 => {
+                // Marker: drawn 4x wider and translucent.
+                let [r, g, b, _] = color.to_srgba_unmultiplied();
+                (width / 4.0, Color32::from_rgb(r, g, b))
+            }
+            Mark::Pen { width, color, .. } => (*width, *color),
+            Mark::Text { size, color, .. } => ((size - 10.0) / 3.0, *color), // inverse of text_size
+            Mark::Effect { kind, strength, .. } => {
+                let w = match kind {
+                    Effect::Mosaic => (strength - 4.0) / 2.0,
+                    Effect::Blur => (strength - 3.0) / 1.5,
+                }; // inverse of effect_strength
+                (w, self.color)
+            }
+        };
+        self.width = width.clamp(1.0, 12.0);
+        self.color = color;
+    }
+
+    /// Apply the toolbar's size and/or colour to the picked mark.
+    fn restyle_picked(&mut self, now: f64, size: bool, color: bool) {
+        let Some(i) = self.picked.filter(|&i| i < self.marks.len()) else { return };
+        if now - self.restyled_at > 0.6 {
+            self.snapshot();
+        }
+        self.restyled_at = now;
+        let (w, c, text_size) = (self.width, self.color, self.text_size());
+        let [r, g, b, _] = c.to_srgba_unmultiplied();
+        match &mut self.marks[i] {
+            Mark::Rect { width, color: mc, .. } | Mark::Line { width, color: mc, .. } => {
+                if size {
+                    *width = w;
+                }
+                if color {
+                    *mc = c;
+                }
+            }
+            Mark::Pen { width, color: mc, .. } => {
+                let marker = mc.a() < 255;
+                if size {
+                    *width = if marker { w * 4.0 } else { w };
+                }
+                if color {
+                    *mc = if marker { Color32::from_rgba_unmultiplied(r, g, b, 100) } else { c };
+                }
+            }
+            Mark::Text { size: ts, color: mc, .. } => {
+                if size {
+                    *ts = text_size;
+                }
+                if color {
+                    *mc = c;
+                }
+            }
+            Mark::Effect { kind, strength, .. } => {
+                if size {
+                    *strength = effect_strength(*kind, w);
+                    self.effects_dirty = true;
+                }
+            }
+        }
+        self.drop_snapshot_if_unchanged();
+    }
+
+    /// Topmost mark under `p`, if any.
+    fn hit_mark(&self, ctx: &egui::Context, p: Pos2) -> Option<usize> {
+        self.marks.iter().rposition(|m| mark_hit(ctx, m, p))
+    }
+
+    /// Open an existing text mark for editing again.
+    fn reedit_text(&mut self, i: usize) {
+        self.snapshot();
+        if let Mark::Text {
+            pos,
+            text,
+            color,
+            size,
+        } = self.marks.remove(i)
+        {
+            self.color = color;
+            self.width = ((size - 10.0) / 3.0).clamp(1.0, 12.0); // inverse of text_size
+            self.text_counter += 1;
+            self.typing = Some(Typing {
+                pos,
+                text,
+                id: self.text_counter,
+                want_focus: true,
+                reedit: true,
+            });
+        }
+        self.picked = None;
+    }
+
+    // ---------- text ----------
+
+    fn start_text(&mut self, p: Pos2) {
+        self.text_counter += 1;
+        self.typing = Some(Typing {
+            pos: p,
+            text: String::new(),
+            id: self.text_counter,
+            want_focus: true,
+            reedit: false,
+        });
+    }
+
+    fn commit_text(&mut self) {
+        if let Some(t) = self.typing.take() {
+            if !t.text.trim().is_empty() {
+                let (color, size) = (self.color, self.text_size());
+                let mark = Mark::Text {
+                    pos: t.pos,
+                    text: t.text,
+                    color,
+                    size,
+                };
+                if t.reedit {
+                    self.marks.push(mark); // already in the history
+                } else {
+                    self.push_mark(mark);
+                }
+                self.picked = Some(self.marks.len() - 1);
+            }
+        }
+    }
+
+    // ---------- coordinates & effects ----------
+
+    /// A rect in egui points → clamped pixel bounds (x0, y0, x1, y1) on the full capture.
+    fn px_rect(&self, r: Rect) -> (u32, u32, u32, u32) {
+        let (s, o) = (self.scale, self.origin);
+        let px = |v: f32, lim: u32| (v.round().max(0.0) as u32).min(lim);
+        let (w, h) = (self.shot.width, self.shot.height);
+        (
+            px((r.min.x - o.x) * s, w),
+            px((r.min.y - o.y) * s, h),
+            px((r.max.x - o.x) * s, w),
+            px((r.max.y - o.y) * s, h),
+        )
+    }
+
+    /// Re-apply every mosaic/blur to a fresh copy of the capture and re-upload it.
+    fn rebuild_effects(&mut self, ctx: &egui::Context) {
+        let jobs: Vec<_> = self
+            .marks
+            .iter()
+            .filter_map(|m| match m {
+                Mark::Effect {
+                    a,
+                    b,
+                    kind,
+                    strength,
+                } => Some((self.px_rect(Rect::from_two_pos(*a, *b)), *kind, *strength)),
+                _ => None,
+            })
+            .collect();
+
+        self.shot = self.original.clone();
+        for ((x0, y0, x1, y1), kind, strength) in jobs {
+            let amount = (strength * self.scale).round().max(1.0);
+            match kind {
+                Effect::Mosaic => raster::pixelate(&mut self.shot, x0, y0, x1, y1, amount as u32),
+                Effect::Blur => raster::blur(&mut self.shot, x0, y0, x1, y1, amount as usize),
+            }
+        }
+
+        let img = egui::ColorImage::from_rgba_unmultiplied(
+            [self.shot.width as usize, self.shot.height as usize],
+            &self.shot.rgba,
+        );
+        match self.texture.as_mut() {
+            Some(t) => t.set(img, tex_options()),
+            None => self.texture = Some(ctx.load_texture("screenshot", img, tex_options())),
+        }
+        self.effects_dirty = false;
+    }
+
+    // ---------- drawing ----------
+
+    fn new_mark(&self, p: Pos2) -> Option<Mark> {
+        let (color, width) = (self.color, self.width);
+        Some(match self.tool {
+            Tool::Select | Tool::Text => return None,
+            Tool::Rect => Mark::Rect {
+                a: p,
+                b: p,
+                color,
+                width,
+            },
+            Tool::Line | Tool::Arrow => Mark::Line {
+                a: p,
+                b: p,
+                mid: p,
+                arrow: self.tool == Tool::Arrow,
+                color,
+                width,
+            },
+            Tool::Pen => Mark::Pen {
+                points: vec![p],
+                color,
+                width,
+            },
+            Tool::Marker => {
+                let [r, g, b, _] = color.to_srgba_unmultiplied();
+                Mark::Pen {
+                    points: vec![p],
+                    color: Color32::from_rgba_unmultiplied(r, g, b, 100),
+                    width: width * 4.0,
+                }
+            }
+            Tool::Mosaic => Mark::Effect {
+                a: p,
+                b: p,
+                kind: Effect::Mosaic,
+                strength: effect_strength(Effect::Mosaic, width),
+            },
+            Tool::Blur => Mark::Effect {
+                a: p,
+                b: p,
+                kind: Effect::Blur,
+                strength: effect_strength(Effect::Blur, width),
+            },
+        })
+    }
+
+    fn bend_handle_at(&self, p: Pos2) -> Option<usize> {
+        self.marks.iter().rposition(
+            |m| matches!(m, Mark::Line { mid, .. } if mid.distance(p) <= HANDLE_RADIUS + 4.0),
+        )
+    }
+
+    fn begin_drag(&mut self, ctx: &egui::Context, sel: Rect, o: Pos2) -> Drag {
+        if let Some(e) = grip_at(sel, o) {
+            return Drag::Resize(e);
+        }
+        if let Some(i) = self.bend_handle_at(o) {
+            self.snapshot();
+            return Drag::Bend(i);
+        }
+        // Pressing on an existing mark (with any tool) moves it.
+        if let Some(i) = self.hit_mark(ctx, o).filter(|_| sel.contains(o)) {
+            self.snapshot();
+            self.pick(i);
+            return Drag::MoveMark { index: i, last: o };
+        }
+        self.picked = None;
+        if self.tool == Tool::Select {
+            return if sel.contains(o) {
+                Drag::Move {
+                    start: sel,
+                    from: o,
+                }
+            } else {
+                Drag::None
+            };
+        }
+        match self.new_mark(o.clamp(sel.min, sel.max)) {
+            Some(m) => {
+                self.current = Some(m);
+                Drag::Draw
+            }
+            None => Drag::None,
+        }
+    }
+
+    fn continue_drag(&mut self, p: Pos2, screen: Rect) {
+        let Some(sel) = self.selection else { return };
+        match self.drag {
+            Drag::None => {}
+            Drag::Resize(mut e) => {
+                let p = p.clamp(screen.min, screen.max);
+                let mut r = sel;
+                if e.l {
+                    r.min.x = p.x;
+                }
+                if e.r {
+                    r.max.x = p.x;
+                }
+                if e.t {
+                    r.min.y = p.y;
+                }
+                if e.b {
+                    r.max.y = p.y;
+                }
+                // Dragging past the opposite side flips which side we hold.
+                if r.min.x > r.max.x {
+                    std::mem::swap(&mut e.l, &mut e.r);
+                }
+                if r.min.y > r.max.y {
+                    std::mem::swap(&mut e.t, &mut e.b);
+                }
+                self.drag = Drag::Resize(e);
+                self.selection = Some(Rect::from_two_pos(r.min, r.max));
+            }
+            Drag::Move { start, from } => {
+                let r = start.translate(p - from);
+                self.selection = Some(keep_inside(r, screen));
+            }
+            Drag::Bend(i) => {
+                if let Some(Mark::Line { mid, .. }) = self.marks.get_mut(i) {
+                    *mid = p.clamp(sel.min, sel.max);
+                }
+            }
+            Drag::MoveMark { index, last } => {
+                let p = p.clamp(sel.min, sel.max);
+                if let Some(m) = self.marks.get_mut(index) {
+                    translate_mark(m, p - last);
+                    if matches!(m, Mark::Effect { .. }) && p != last {
+                        self.effects_dirty = true; // follow the mouse (throttled in update)
+                    }
+                }
+                self.drag = Drag::MoveMark { index, last: p };
+            }
+            Drag::Draw => {
+                let p = p.clamp(sel.min, sel.max);
+                match self.current.as_mut() {
+                    Some(Mark::Rect { b, .. }) | Some(Mark::Effect { b, .. }) => *b = p,
+                    Some(Mark::Line { a, b, mid, .. }) => {
+                        *b = p;
+                        *mid = a.lerp(p, 0.5); // straight while drawing
+                    }
+                    Some(Mark::Pen { points, .. }) => {
+                        if points.last().map_or(true, |l| l.distance(p) > 1.0) {
+                            points.push(p);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn end_drag(&mut self) {
+        if let Drag::MoveMark { index, .. } | Drag::Bend(index) = self.drag {
+            self.drop_snapshot_if_unchanged();
+            if matches!(self.marks.get(index), Some(Mark::Effect { .. })) {
+                self.effects_dirty = true; // re-apply the mosaic/blur at its new spot
+            }
+        }
+        if let Drag::Draw = self.drag {
+            if let Some(m) = self.current.take() {
+                let tiny = match &m {
+                    Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } => {
+                        let r = Rect::from_two_pos(*a, *b);
+                        r.width() < 2.0 || r.height() < 2.0
+                    }
+                    _ => false,
+                };
+                if !tiny {
+                    self.push_mark(m);
+                    self.picked = Some(self.marks.len() - 1);
+                }
+            }
+        }
+        self.drag = Drag::None;
+    }
+
+    fn cursor(&self, ctx: &egui::Context, sel: Rect, hover: Pos2) -> CursorIcon {
+        match self.drag {
+            Drag::Resize(e) => return edge_cursor(e),
+            Drag::Move { .. } | Drag::Bend(_) | Drag::MoveMark { .. } => {
+                return CursorIcon::Grabbing
+            }
+            Drag::Draw => return CursorIcon::Crosshair,
+            Drag::None => {}
+        }
+        if let Some(e) = grip_at(sel, hover) {
+            return edge_cursor(e);
+        }
+        if self.bend_handle_at(hover).is_some() {
+            return CursorIcon::Grab;
+        }
+        if sel.contains(hover) && self.hit_mark(ctx, hover).is_some() {
+            return CursorIcon::Move;
+        }
+        if !sel.contains(hover) {
+            return CursorIcon::Default;
+        }
+        match self.tool {
+            Tool::Select => CursorIcon::Move,
+            Tool::Text => CursorIcon::Text,
+            _ => CursorIcon::Crosshair,
+        }
+    }
+
+    /// Crop the selection and burn the annotations into real pixels.
+    fn render(&self) -> Shot {
+        let sel = self.selection.expect("render needs a selection");
+        let (s, o) = (self.scale, self.origin);
+        let (x0, y0, x1, y1) = self.px_rect(sel);
+        let (w, h) = ((x1 - x0).max(1), (y1 - y0).max(1));
+        let (x0, y0) = (x0.min(self.shot.width - w), y0.min(self.shot.height - h));
+
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let row = (w * 4) as usize;
+        for y in 0..h as usize {
+            let src = ((y0 as usize + y) * self.shot.width as usize + x0 as usize) * 4;
+            rgba[y * row..(y + 1) * row].copy_from_slice(&self.shot.rgba[src..src + row]);
+        }
+        let mut out = Shot {
+            width: w,
+            height: h,
+            rgba,
+        };
+
+        // Same font egui shows on screen, so exported text matches.
+        let fonts = egui::FontDefinitions::default();
+        let font_bytes: Option<&[u8]> = fonts
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .and_then(|names| names.first())
+            .and_then(|name| fonts.font_data.get(name))
+            .map(|data| &data.font[..]);
+        let font = font_bytes.and_then(|b| ab_glyph::FontRef::try_from_slice(b).ok());
+
+        let to_px = |p: Pos2| [(p.x - o.x) * s - x0 as f32, (p.y - o.y) * s - y0 as f32];
+        for mark in &self.marks {
+            match mark {
+                Mark::Rect { a, b, color, width } => {
+                    let r = Rect::from_two_pos(*a, *b);
+                    let pts = [
+                        r.left_top(),
+                        r.right_top(),
+                        r.right_bottom(),
+                        r.left_bottom(),
+                        r.left_top(),
+                    ]
+                    .map(to_px);
+                    raster::stroke_polyline(
+                        &mut out,
+                        &pts,
+                        width * s,
+                        color.to_srgba_unmultiplied(),
+                    );
+                }
+                Mark::Line {
+                    a,
+                    b,
+                    mid,
+                    arrow,
+                    color,
+                    width,
+                } => {
+                    let c = color.to_srgba_unmultiplied();
+                    let pts: Vec<[f32; 2]> =
+                        curve_points(*a, *b, *mid).into_iter().map(to_px).collect();
+                    raster::stroke_polyline(&mut out, &pts, width * s, c);
+                    if *arrow {
+                        let [h1, h2] = arrow_head(control_point(*a, *b, *mid), *b, *width);
+                        raster::stroke_polyline(
+                            &mut out,
+                            &[to_px(h1), to_px(*b), to_px(h2)],
+                            width * s,
+                            c,
+                        );
+                    }
+                }
+                Mark::Pen {
+                    points,
+                    color,
+                    width,
+                } => {
+                    let pts: Vec<[f32; 2]> = points.iter().copied().map(to_px).collect();
+                    raster::stroke_polyline(
+                        &mut out,
+                        &pts,
+                        width * s,
+                        color.to_srgba_unmultiplied(),
+                    );
+                }
+                Mark::Text {
+                    pos,
+                    text,
+                    color,
+                    size,
+                } => {
+                    if let Some(font) = &font {
+                        let [x, y] = to_px(*pos);
+                        raster::draw_text(
+                            &mut out,
+                            font,
+                            text,
+                            x,
+                            y,
+                            size * s,
+                            color.to_srgba_unmultiplied(),
+                        );
+                    }
+                }
+                Mark::Effect { .. } => {} // already baked into self.shot
+            }
+        }
+        out
+    }
+}
+
+// ---------- geometry helpers ----------
+
+/// The 8 resize grips: corners and edge midpoints.
+fn grips(sel: Rect) -> [(Pos2, Edges); 8] {
+    let e = |l, r, t, b| Edges { l, r, t, b };
+    let c = sel.center();
+    [
+        (sel.left_top(), e(true, false, true, false)),
+        (pos2(c.x, sel.min.y), e(false, false, true, false)),
+        (sel.right_top(), e(false, true, true, false)),
+        (pos2(sel.max.x, c.y), e(false, true, false, false)),
+        (sel.right_bottom(), e(false, true, false, true)),
+        (pos2(c.x, sel.max.y), e(false, false, false, true)),
+        (sel.left_bottom(), e(true, false, false, true)),
+        (pos2(sel.min.x, c.y), e(true, false, false, false)),
+    ]
+}
+
+fn grip_at(sel: Rect, p: Pos2) -> Option<Edges> {
+    grips(sel)
+        .into_iter()
+        .find(|(g, _)| (g.x - p.x).abs() <= GRIP + 4.0 && (g.y - p.y).abs() <= GRIP + 4.0)
+        .map(|(_, e)| e)
+}
+
+fn edge_cursor(e: Edges) -> CursorIcon {
+    match (e.l || e.r, e.t || e.b) {
+        (true, true) if (e.l && e.t) || (e.r && e.b) => CursorIcon::ResizeNwSe,
+        (true, true) => CursorIcon::ResizeNeSw,
+        (true, false) => CursorIcon::ResizeHorizontal,
+        _ => CursorIcon::ResizeVertical,
+    }
+}
+
+/// Shift `r` so it lies within `screen` (keeping its size).
+fn keep_inside(r: Rect, screen: Rect) -> Rect {
+    let mut d = Vec2::ZERO;
+    if r.min.x < screen.min.x {
+        d.x = screen.min.x - r.min.x;
+    } else if r.max.x > screen.max.x {
+        d.x = screen.max.x - r.max.x;
+    }
+    if r.min.y < screen.min.y {
+        d.y = screen.min.y - r.min.y;
+    } else if r.max.y > screen.max.y {
+        d.y = screen.max.y - r.max.y;
+    }
+    r.translate(d)
+}
+
+/// The quadratic Bézier control point that makes the curve pass through
+/// `mid` at its halfway point, so the bend handle sits right on the line.
+fn control_point(a: Pos2, b: Pos2, mid: Pos2) -> Pos2 {
+    pos2(
+        2.0 * mid.x - 0.5 * (a.x + b.x),
+        2.0 * mid.y - 0.5 * (a.y + b.y),
+    )
+}
+
+/// Sample the curve a → b (through `mid`) as a polyline.
+fn curve_points(a: Pos2, b: Pos2, mid: Pos2) -> Vec<Pos2> {
+    let c = control_point(a, b, mid);
+    let straight = (mid - a.lerp(b, 0.5)).length() < 0.5;
+    let n = if straight { 1 } else { 48 };
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let u = 1.0 - t;
+            pos2(
+                u * u * a.x + 2.0 * u * t * c.x + t * t * b.x,
+                u * u * a.y + 2.0 * u * t * c.y + t * t * b.y,
+            )
+        })
+        .collect()
+}
+
+/// Arrowhead at `b`; `a` is the direction it comes from
+/// (for a curve, its control point, so the head follows the bend).
+fn arrow_head(a: Pos2, b: Pos2, width: f32) -> [Pos2; 2] {
+    let d = b - a;
+    if d.length() < 0.5 {
+        return [b, b];
+    }
+    let dir = d.normalized();
+    let perp = vec2(-dir.y, dir.x);
+    let len = (width * 4.0).max(12.0);
+    [
+        b - dir * len + perp * len * 0.5,
+        b - dir * len - perp * len * 0.5,
+    ]
+}
+
+fn translate_mark(m: &mut Mark, d: Vec2) {
+    match m {
+        Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } => {
+            *a += d;
+            *b += d;
+        }
+        Mark::Line { a, b, mid, .. } => {
+            *a += d;
+            *b += d;
+            *mid += d;
+        }
+        Mark::Pen { points, .. } => points.iter_mut().for_each(|p| *p += d),
+        Mark::Text { pos, .. } => *pos += d,
+    }
+}
+
+fn text_rect(ctx: &egui::Context, pos: Pos2, text: &str, size: f32) -> Rect {
+    let galley =
+        ctx.fonts(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(size), Color32::WHITE));
+    Rect::from_min_size(pos, galley.size())
+}
+
+fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let t = if ab.length_sq() > 0.0 {
+        ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    p.distance(a + ab * t)
+}
+
+fn dist_to_polyline(p: Pos2, pts: &[Pos2]) -> f32 {
+    match pts {
+        [] => f32::INFINITY,
+        [only] => p.distance(*only),
+        _ => pts
+            .windows(2)
+            .map(|w| dist_to_segment(p, w[0], w[1]))
+            .fold(f32::INFINITY, f32::min),
+    }
+}
+
+/// Is `p` on the mark? Strokes get a few points of slack so thin lines are easy to grab.
+fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
+    const SLACK: f32 = 5.0;
+    match m {
+        Mark::Rect { a, b, width, .. } => {
+            // Hollow: only the border counts, so marks inside it stay reachable.
+            let r = Rect::from_two_pos(*a, *b);
+            let tol = width / 2.0 + SLACK;
+            r.expand(tol).contains(p) && !r.shrink(tol).contains(p)
+        }
+        Mark::Line { a, b, mid, width, .. } => {
+            dist_to_polyline(p, &curve_points(*a, *b, *mid)) <= width / 2.0 + SLACK
+        }
+        Mark::Pen { points, width, .. } => dist_to_polyline(p, points) <= width / 2.0 + SLACK,
+        Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size).expand(3.0).contains(p),
+        Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
+    }
+}
+
+/// Bounding box of a mark, for the selection outline.
+fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
+    let around = |pts: &[Pos2], width: f32| {
+        let mut r = Rect::NOTHING;
+        pts.iter().for_each(|p| r.extend_with(*p));
+        r.expand(width / 2.0)
+    };
+    match m {
+        Mark::Rect { a, b, width, .. } => Rect::from_two_pos(*a, *b).expand(width / 2.0),
+        Mark::Line { a, b, mid, width, .. } => around(&curve_points(*a, *b, *mid), *width),
+        Mark::Pen { points, width, .. } => around(points, *width),
+        Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size),
+        Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b),
+    }
+}
+
+fn paint_mark(p: &Painter, mark: &Mark) {
+    match mark {
+        Mark::Rect { a, b, color, width } => {
+            p.rect_stroke(Rect::from_two_pos(*a, *b), 0.0, Stroke::new(*width, *color));
+        }
+        Mark::Line {
+            a,
+            b,
+            mid,
+            arrow,
+            color,
+            width,
+        } => {
+            let st = Stroke::new(*width, *color);
+            p.add(egui::Shape::line(curve_points(*a, *b, *mid), st));
+            if *arrow {
+                for h in arrow_head(control_point(*a, *b, *mid), *b, *width) {
+                    p.line_segment([h, *b], st);
+                }
+            }
+        }
+        Mark::Pen {
+            points,
+            color,
+            width,
+        } => {
+            p.add(egui::Shape::line(
+                points.clone(),
+                Stroke::new(*width, *color),
+            ));
+        }
+        Mark::Text {
+            pos,
+            text,
+            color,
+            size,
+        } => {
+            p.text(
+                *pos,
+                Align2::LEFT_TOP,
+                text,
+                FontId::proportional(*size),
+                *color,
+            );
+        }
+        Mark::Effect { a, b, .. } => {
+            // Only shown while dragging; the real effect is in the pixels.
+            let r = Rect::from_two_pos(*a, *b);
+            let pts = [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+                r.left_top(),
+            ];
+            p.extend(egui::Shape::dashed_line(
+                &pts,
+                Stroke::new(1.5_f32, Color32::WHITE),
+                6.0,
+                4.0,
+            ));
+        }
+    }
+}
+
+impl eframe::App for Editor {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = ctx.input(|i| i.time);
+        let dragging = !matches!(self.drag, Drag::None);
+        if self.texture.is_none()
+            || (self.effects_dirty && (!dragging || now - self.effects_built_at >= 0.04))
+        {
+            self.rebuild_effects(ctx);
+            self.effects_built_at = now;
+        }
+        if self.effects_dirty {
+            ctx.request_repaint(); // a throttled rebuild is still pending
+        }
+        let tex_id = self.texture.as_ref().unwrap().id();
+        let screen = ctx.screen_rect();
+
+        // ---- keyboard ----
+        let typing = self.typing.is_some();
+        let f3_global = self.poll_f3(ctx);
+        let mut keys = ctx.input(|i| {
+            let cmd = i.modifiers.command || i.modifiers.ctrl;
+            let mut arrows = Vec2::ZERO;
+            if i.key_pressed(Key::ArrowLeft) {
+                arrows.x -= 1.0;
+            }
+            if i.key_pressed(Key::ArrowRight) {
+                arrows.x += 1.0;
+            }
+            if i.key_pressed(Key::ArrowUp) {
+                arrows.y -= 1.0;
+            }
+            if i.key_pressed(Key::ArrowDown) {
+                arrows.y += 1.0;
+            }
+            Keys {
+                esc: i.key_pressed(Key::Escape),
+                enter: i.key_pressed(Key::Enter),
+                // egui turns Ctrl+C into a Copy event, so check both.
+                copy: (cmd && i.key_pressed(Key::C))
+                    || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                save: cmd && i.key_pressed(Key::S),
+                pin: i.key_pressed(Key::F3),
+                undo: cmd && !i.modifiers.shift && i.key_pressed(Key::Z),
+                redo: cmd
+                    && (i.key_pressed(Key::Y) || (i.modifiers.shift && i.key_pressed(Key::Z))),
+                arrows,
+                resize: cmd,
+                big: i.modifiers.shift,
+                pick: !cmd && i.key_pressed(Key::C),
+                delete: i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
+                shift: i.modifiers.shift,
+                alt: i.modifiers.alt,
+            }
+        });
+
+        keys.pin |= f3_global;
+
+        // Magnifier: always while choosing a region; hold Alt to show it while editing.
+        let hover_pos = ctx.input(|i| i.pointer.hover_pos());
+        let magnifier = !typing && (!self.editing || keys.alt) && hover_pos.is_some();
+        if magnifier {
+            if keys.shift && !self.prev_shift {
+                self.color_hex = !self.color_hex;
+            }
+            if keys.pick {
+                let (x, y) = self.pixel_at(hover_pos.unwrap());
+                let text = self.color_text(x, y);
+                return self.finish_color(ctx, text);
+            }
+        }
+        self.prev_shift = keys.shift;
+
+        if typing {
+            // While typing, keys go to the text box; Esc just finishes the text.
+            if keys.esc {
+                self.commit_text();
+            }
+        } else {
+            if keys.esc {
+                return self.finish(ctx, None);
+            }
+            if self.editing {
+                if keys.enter || keys.copy {
+                    return self.finish(ctx, Some(Action::Copy));
+                }
+                if keys.save {
+                    return self.finish(ctx, Some(Action::Save));
+                }
+                if keys.pin {
+                    return self.finish(ctx, Some(Action::Pin));
+                }
+                if keys.undo {
+                    self.undo();
+                }
+                if keys.redo {
+                    self.redo();
+                }
+                if keys.delete {
+                    self.delete_picked();
+                }
+                let picked = self.picked.filter(|&i| i < self.marks.len());
+                if let (Some(i), true, false) = (picked, keys.arrows != Vec2::ZERO, keys.resize) {
+                    // A picked mark: arrow keys nudge it instead of the region.
+                    let px = if keys.big { 10.0 } else { 1.0 };
+                    self.snapshot();
+                    translate_mark(&mut self.marks[i], keys.arrows * (px / self.scale));
+                    if matches!(self.marks[i], Mark::Effect { .. }) {
+                        self.effects_dirty = true;
+                    }
+                } else if let (Some(sel), true) = (self.selection, keys.arrows != Vec2::ZERO) {
+                    // Arrow keys: move 1px (Shift: 10px). With Ctrl/Cmd: resize instead.
+                    let px = if keys.big { 10.0 } else { 1.0 };
+                    let d = keys.arrows * (px / self.scale);
+                    let r = if keys.resize {
+                        let min_size = vec2(1.0, 1.0) / self.scale;
+                        Rect::from_min_max(sel.min, (sel.max + d).max(sel.min + min_size))
+                            .intersect(screen)
+                    } else {
+                        keep_inside(sel.translate(d), screen)
+                    };
+                    self.selection = Some(r);
+                }
+            }
+        }
+
+        // ---- scroll wheel: change size / strength of the current tool ----
+        let (mut scroll, now, ctrl) =
+            ctx.input(|i| (i.raw_scroll_delta.y, i.time, i.modifiers.command));
+        // Tall image: the wheel scrolls it; Ctrl + wheel changes the size instead.
+        if let (Some(offset), false) = (self.tall, ctrl) {
+            if scroll != 0.0 {
+                let view_h = ctx.screen_rect().height() - TALL_TOP - TALL_BOTTOM;
+                let img_h = self.shot.height as f32 / self.tall_scale(ctx);
+                let max = (img_h - view_h).max(0.0);
+                let new = (offset - scroll).clamp(0.0, max);
+                self.pan(vec2(0.0, offset - new));
+                self.tall = Some(new);
+            }
+            scroll = 0.0;
+        }
+        let has_pick = self.picked.is_some_and(|i| i < self.marks.len());
+        if self.editing && (self.tool != Tool::Select || has_pick) && scroll != 0.0 {
+            // ~0.5 per mouse-wheel notch; touchpads scroll smoothly.
+            self.width = (self.width + scroll * 0.01).clamp(1.0, 12.0);
+            if self.current.is_some() {
+                self.apply_width_to_current(); // still drawing it
+            } else {
+                self.restyle_picked(now, true, false); // the last drawn / clicked mark
+            }
+            self.size_hint_until = now + 0.8;
+        }
+
+        let mut action: Option<Action> = None;
+        let mut cancel = false;
+
+        // ---- canvas ----
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| {
+                let (resp, painter) =
+                    ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+                let full = match self.tall {
+                    None => resp.rect,
+                    Some(offset) => {
+                        // Real size (or narrower to fit), centred, scrolled by `offset`.
+                        painter.rect_filled(resp.rect, 0.0, Color32::from_gray(38));
+                        let s = self.tall_scale(ctx);
+                        let size = vec2(self.shot.width as f32, self.shot.height as f32) / s;
+                        let x = resp.rect.center().x - size.x / 2.0;
+                        Rect::from_min_size(pos2(x, resp.rect.min.y + TALL_TOP - offset), size)
+                    }
+                };
+                self.origin = full.min;
+                self.scale = self.shot.width as f32 / full.width().max(1.0);
+                if let Some([x0, y0, x1, y1]) = self.preset.take() {
+                    let to_pt = |x: f32, y: f32| full.min + vec2(x, y) / self.scale;
+                    self.selection = Some(Rect::from_min_max(to_pt(x0, y0), to_pt(x1, y1)));
+                    self.editing = true;
+                }
+
+                painter.image(
+                    tex_id,
+                    full,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+
+                let pointer = resp.interact_pointer_pos();
+                let press_origin = ctx.input(|i| i.pointer.press_origin());
+                let hover = ctx.input(|i| i.pointer.hover_pos());
+
+                let mut hover_window = None;
+                if !self.editing {
+                    // Step 1: hover highlights a window (click takes it), or drag a region.
+                    ctx.set_cursor_icon(CursorIcon::Crosshair);
+                    if self.selection.is_none() {
+                        hover_window = hover.map(|h| self.window_at(h).unwrap_or(full));
+                    }
+                    if resp.clicked() {
+                        if let Some(r) = hover_window {
+                            self.selection = Some(r.intersect(full));
+                            self.editing = true;
+                        }
+                    }
+                    if resp.dragged() {
+                        if let (Some(o), Some(p)) = (press_origin, pointer) {
+                            self.selection = Some(Rect::from_two_pos(o, p));
+                        }
+                    }
+                    if resp.drag_stopped() {
+                        match self.selection {
+                            Some(r) if r.width() > 3.0 && r.height() > 3.0 => self.editing = true,
+                            _ => self.selection = None,
+                        }
+                    }
+                    if resp.secondary_clicked() {
+                        cancel = true;
+                    }
+                } else if let Some(sel) = self.selection {
+                    // Step 2: adjust the region and draw inside it.
+                    if let Some(h) = hover {
+                        ctx.set_cursor_icon(self.cursor(ctx, sel, h));
+                    }
+                    if resp.drag_started() {
+                        if let Some(o) = press_origin {
+                            self.commit_text();
+                            self.drag = self.begin_drag(ctx, sel, o);
+                        }
+                    }
+                    if resp.dragged() {
+                        if let Some(p) = pointer {
+                            self.continue_drag(p, full);
+                        }
+                    }
+                    if resp.drag_stopped() {
+                        self.end_drag();
+                    }
+                    if resp.clicked() {
+                        let at = pointer.filter(|p| sel.contains(*p));
+                        if self.tool == Tool::Text {
+                            self.commit_text();
+                            // Clicking existing text edits it; elsewhere starts new text.
+                            let hit = at.and_then(|p| self.hit_mark(ctx, p));
+                            match hit {
+                                Some(i) if matches!(self.marks[i], Mark::Text { .. }) => {
+                                    self.reedit_text(i)
+                                }
+                                _ => {
+                                    if let Some(p) = at {
+                                        self.start_text(p);
+                                    }
+                                }
+                            }
+                        } else {
+                            match at.and_then(|p| self.hit_mark(ctx, p)) {
+                                Some(i) => self.pick(i),
+                                None => self.picked = None,
+                            }
+                        }
+                    }
+                    if resp.double_clicked() && self.tool != Tool::Text {
+                        action = Some(Action::Copy);
+                    }
+                    if resp.secondary_clicked() {
+                        cancel = true;
+                    }
+                }
+
+                // Dim everything outside the selection.
+                let dim = Color32::from_black_alpha(120);
+                let Some(sel) = self.selection.or(hover_window) else {
+                    painter.rect_filled(full, 0.0, dim);
+                    return;
+                };
+                let top = Rect::from_min_max(full.min, pos2(full.max.x, sel.min.y));
+                let bottom = Rect::from_min_max(pos2(full.min.x, sel.max.y), full.max);
+                let left =
+                    Rect::from_min_max(pos2(full.min.x, sel.min.y), pos2(sel.min.x, sel.max.y));
+                let right =
+                    Rect::from_min_max(pos2(sel.max.x, sel.min.y), pos2(full.max.x, sel.max.y));
+                for r in [top, bottom, left, right] {
+                    painter.rect_filled(r, 0.0, dim);
+                }
+
+                let clipped = painter.with_clip_rect(sel);
+                for m in &self.marks {
+                    if !matches!(m, Mark::Effect { .. }) {
+                        paint_mark(&clipped, m);
+                    }
+                }
+                if let Some(m) = &self.current {
+                    paint_mark(&clipped, m);
+                }
+
+                // Dashed outline around the picked mark and the one under the mouse
+                // (while dragging a mark: around that one).
+                let dragged = match self.drag {
+                    Drag::MoveMark { index, .. } => Some(index),
+                    _ => None,
+                };
+                if self.editing && (matches!(self.drag, Drag::None) || dragged.is_some()) {
+                    let hovered = match dragged {
+                        Some(_) => None,
+                        None => hover
+                            .filter(|h| sel.contains(*h))
+                            .and_then(|h| self.hit_mark(ctx, h)),
+                    };
+                    for (i, color) in [
+                        (dragged.or(self.picked), ACCENT),
+                        (hovered, Color32::from_white_alpha(200)),
+                    ] {
+                        if let Some(m) = i.and_then(|i| self.marks.get(i)) {
+                            let r = mark_bounds(ctx, m).expand(4.0);
+                            let pts = [
+                                r.left_top(),
+                                r.right_top(),
+                                r.right_bottom(),
+                                r.left_bottom(),
+                                r.left_top(),
+                            ];
+                            clipped.extend(egui::Shape::dashed_line(
+                                &pts,
+                                Stroke::new(1.0_f32, color),
+                                4.0,
+                                3.0,
+                            ));
+                        }
+                    }
+                }
+
+                // On-screen-only helpers: bend dots, border, resize grips, size label.
+                if self.editing {
+                    for m in &self.marks {
+                        if let Mark::Line { mid, .. } = m {
+                            clipped.circle(
+                                *mid,
+                                HANDLE_RADIUS,
+                                Color32::WHITE,
+                                Stroke::new(1.5_f32, ACCENT),
+                            );
+                        }
+                    }
+                }
+                painter.rect_stroke(sel, 0.0, Stroke::new(1.5_f32, ACCENT));
+                if self.editing {
+                    for (g, _) in grips(sel) {
+                        let r = Rect::from_center_size(g, vec2(GRIP * 2.0, GRIP * 2.0));
+                        painter.rect_filled(r, 0.0, Color32::WHITE);
+                        painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, ACCENT));
+                    }
+                }
+                let (x0, y0, x1, y1) = self.px_rect(sel);
+                let label = format!("{} × {}   ({}, {})", x1 - x0, y1 - y0, x0, y0);
+                let at = pos2(sel.min.x, (sel.min.y - 6.0).max(full.min.y + 16.0));
+                let font = FontId::proportional(13.0);
+                painter.text(
+                    at + vec2(1.0, 1.0),
+                    Align2::LEFT_BOTTOM,
+                    &label,
+                    font.clone(),
+                    Color32::BLACK,
+                );
+                painter.text(at, Align2::LEFT_BOTTOM, &label, font, Color32::WHITE);
+            });
+
+        if now < self.size_hint_until {
+            if let Some(h) = hover_pos {
+                self.draw_size_hint(ctx, h);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
+        if let (true, Some(h)) = (magnifier, hover_pos) {
+            self.draw_magnifier(ctx, tex_id, h);
+        }
+
+        // ---- text being typed ----
+        let mut commit = false;
+        let text_font = FontId::proportional(self.text_size());
+        let text_color = self.color;
+        if let Some(t) = self.typing.as_mut() {
+            egui::Area::new(egui::Id::new(("snip-text", t.id)))
+                .order(egui::Order::Foreground)
+                .fixed_pos(t.pos)
+                .show(ctx, |ui| {
+                    // Lay out without wrapping so it matches the exported image.
+                    let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
+                        ui.fonts(|f| {
+                            f.layout_no_wrap(text.to_owned(), text_font.clone(), text_color)
+                        })
+                    };
+                    let resp = ui.add(
+                        egui::TextEdit::multiline(&mut t.text)
+                            .frame(false)
+                            .margin(egui::Margin::ZERO)
+                            .desired_rows(1)
+                            .desired_width(40.0)
+                            .clip_text(false)
+                            .layouter(&mut layouter),
+                    );
+                    ui.painter().rect_stroke(
+                        resp.rect.expand(3.0),
+                        0.0,
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(200)),
+                    );
+                    if t.want_focus {
+                        resp.request_focus();
+                        t.want_focus = false;
+                    } else if resp.lost_focus() {
+                        commit = true;
+                    }
+                });
+        }
+        if commit {
+            self.commit_text();
+        }
+
+        // ---- toolbar (only after a region is chosen) ----
+        if let (true, Some(sel)) = (self.editing, self.selection) {
+            let bar_h = 40.0;
+            let (pivot, at) = if sel.max.y + bar_h + 8.0 < screen.max.y {
+                (Align2::RIGHT_TOP, pos2(sel.max.x, sel.max.y + 6.0))
+            } else {
+                // Below the screen (e.g. a tall image): keep it at the screen's bottom.
+                let y = sel.max.y.min(screen.max.y - 2.0) - 6.0;
+                (Align2::RIGHT_BOTTOM, pos2(sel.max.x.min(screen.max.x - 6.0), y))
+            };
+
+            egui::Area::new(egui::Id::new("snip-toolbar"))
+                .order(egui::Order::Foreground)
+                .pivot(pivot)
+                .fixed_pos(at)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for (t, icon, tip) in [
+                                (Tool::Select, Icon::Move, "Move: drag the region"),
+                                (Tool::Rect, Icon::Rect, "Rectangle"),
+                                (Tool::Line, Icon::Line, "Line: drag the middle dot to bend"),
+                                (Tool::Arrow, Icon::Arrow, "Arrow: drag the middle dot to bend"),
+                                (Tool::Pen, Icon::Pen, "Pen"),
+                                (Tool::Marker, Icon::Marker, "Marker (highlighter)"),
+                                (Tool::Text, Icon::Text, "Text: click to type"),
+                                (Tool::Mosaic, Icon::Mosaic, "Mosaic: pixelate an area"),
+                                (Tool::Blur, Icon::Blur, "Blur an area"),
+                            ] {
+                                if icon_toggle(ui, icon, tip, self.tool == t).clicked() {
+                                    self.commit_text();
+                                    // Clicking the active tool again goes back to Move.
+                                    self.tool = if self.tool == t { Tool::Select } else { t };
+                                }
+                            }
+                            ui.separator();
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.spacing_mut().interact_size.y = ICON_BTN - 8.0;
+                            let (old_color, old_width) = (self.color, self.width);
+                            ui.color_edit_button_srgba(&mut self.color).on_hover_text("Color");
+                            ui.spacing_mut().slider_width = 64.0;
+                            ui.add(
+                                egui::Slider::new(&mut self.width, 1.0..=12.0).show_value(false),
+                            )
+                            .on_hover_text("Size / strength (or mouse wheel)");
+                            // Changes also apply to the picked mark.
+                            let (color, size) = (self.color != old_color, self.width != old_width);
+                            if color || size {
+                                let now = ui.input(|i| i.time);
+                                self.restyle_picked(now, size, color);
+                            }
+                        });
+                    });
+                });
+
+            // ---- action icons, in a column to the right of the selection ----
+            let col_w = ICON_BTN + 12.0;
+            let col_h = 7.0 * (ICON_BTN + 4.0) + 2.0 * 9.0 + 12.0;
+            let top = sel.min.y.min(screen.max.y - col_h - 6.0).max(screen.min.y + 6.0);
+            let (pivot, at) = if sel.max.x + 6.0 + col_w < screen.max.x {
+                (Align2::LEFT_TOP, pos2(sel.max.x + 6.0, top))
+            } else {
+                // No room on the right: sit just inside the selection's right edge.
+                (Align2::RIGHT_TOP, pos2(sel.max.x - 6.0, top))
+            };
+            egui::Area::new(egui::Id::new("snip-actions"))
+                .order(egui::Order::Foreground)
+                .pivot(pivot)
+                .fixed_pos(at)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.vertical(|ui| {
+                            if icon_button(ui, Icon::Undo, "Undo (Ctrl+Z)").clicked() {
+                                self.undo();
+                            }
+                            if icon_button(ui, Icon::Redo, "Redo (Ctrl+Y)").clicked() {
+                                self.redo();
+                            }
+                            ui.separator();
+                            if icon_button(
+                                ui,
+                                Icon::Scroll,
+                                "Scrolling capture: scroll the window yourself, \
+                                 snip stitches it into one long image",
+                            )
+                            .clicked()
+                            {
+                                action = Some(Action::Scroll);
+                            }
+                            if icon_button(ui, Icon::Pin, "Pin on top (F3)").clicked() {
+                                action = Some(Action::Pin);
+                            }
+                            if icon_button(ui, Icon::Save, "Save (Ctrl+S)").clicked() {
+                                action = Some(Action::Save);
+                            }
+                            ui.separator();
+                            if icon_button(ui, Icon::Cancel, "Cancel (Esc)").clicked() {
+                                cancel = true;
+                            }
+                            if icon_button(
+                                ui,
+                                Icon::Copy,
+                                "Copy (Enter / Ctrl+C / double-click)",
+                            )
+                            .clicked()
+                            {
+                                action = Some(Action::Copy);
+                            }
+                        });
+                    });
+                });
+        }
+
+        if cancel {
+            self.finish(ctx, None);
+        } else if action.is_some() {
+            self.finish(ctx, action);
+        }
+    }
+}
+
+const ICON_BTN: f32 = 32.0;
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Move,
+    Rect,
+    Line,
+    Arrow,
+    Pen,
+    Marker,
+    Text,
+    Mosaic,
+    Blur,
+    Undo,
+    Redo,
+    Scroll,
+    Pin,
+    Save,
+    Cancel,
+    Copy,
+}
+
+/// A square button with a hand-drawn icon (no icon font needed).
+fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
+    icon_toggle(ui, icon, tip, false)
+}
+
+/// Like `icon_button`, highlighted while `selected` (the active tool).
+fn icon_toggle(ui: &mut egui::Ui, icon: Icon, tip: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ICON_BTN, ICON_BTN), egui::Sense::click());
+    let resp = resp.on_hover_text(tip);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if selected {
+            p.rect_filled(rect, 6.0, Color32::from_rgba_unmultiplied(0, 174, 255, 45));
+        }
+        if resp.hovered() {
+            let bg = if resp.is_pointer_button_down_on() {
+                ui.visuals().widgets.active.bg_fill
+            } else {
+                ui.visuals().widgets.hovered.bg_fill
+            };
+            p.rect_filled(rect, 6.0, bg);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let color = match icon {
+            _ if selected => ACCENT,
+            Icon::Cancel => Color32::from_rgb(235, 87, 87),
+            Icon::Copy => ACCENT,
+            _ => ui.visuals().strong_text_color(),
+        };
+        draw_icon(p, rect.center(), icon, Stroke::new(1.8_f32, color));
+    }
+    resp
+}
+
+/// Icons are drawn on a 20x20 grid centred on `c`.
+fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
+    let pt = |x: f32, y: f32| c + vec2(x, y);
+    let line = |pts: Vec<Pos2>| {
+        p.add(egui::Shape::line(pts, s));
+    };
+    match icon {
+        Icon::Move => {
+            // Four-way arrow.
+            line(vec![pt(-8.0, 0.0), pt(8.0, 0.0)]);
+            line(vec![pt(0.0, -8.0), pt(0.0, 8.0)]);
+            line(vec![pt(-5.0, -3.0), pt(-8.0, 0.0), pt(-5.0, 3.0)]);
+            line(vec![pt(5.0, -3.0), pt(8.0, 0.0), pt(5.0, 3.0)]);
+            line(vec![pt(-3.0, -5.0), pt(0.0, -8.0), pt(3.0, -5.0)]);
+            line(vec![pt(-3.0, 5.0), pt(0.0, 8.0), pt(3.0, 5.0)]);
+        }
+        Icon::Rect => {
+            p.rect_stroke(Rect::from_center_size(c, vec2(16.0, 12.0)), 1.5, s);
+        }
+        Icon::Line => line(vec![pt(-7.0, 7.0), pt(7.0, -7.0)]),
+        Icon::Arrow => {
+            line(vec![pt(-7.0, 7.0), pt(7.0, -7.0)]);
+            line(vec![pt(0.0, -7.0), pt(7.0, -7.0), pt(7.0, 0.0)]);
+        }
+        Icon::Pen => {
+            // A loose wave, like a freehand stroke.
+            let wave: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let x = -8.0 + i as f32;
+                    pt(x, 4.0 * (x * 0.45).sin())
+                })
+                .collect();
+            line(wave);
+        }
+        Icon::Marker => {
+            // A wide, translucent stroke.
+            let [r, g, b, _] = s.color.to_array();
+            let wide = Stroke::new(7.0_f32, Color32::from_rgba_unmultiplied(r, g, b, 110));
+            p.line_segment([pt(-7.0, 3.0), pt(7.0, -3.0)], wide);
+        }
+        Icon::Text => {
+            p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(19.0), s.color);
+        }
+        Icon::Mosaic => {
+            // 3x3 checker of solid and faded squares.
+            let [r, g, b, _] = s.color.to_array();
+            for row in 0..3 {
+                for col in 0..3 {
+                    let alpha = if (row + col) % 2 == 0 { 255 } else { 80 };
+                    let min = pt(-7.5 + col as f32 * 5.0, -7.5 + row as f32 * 5.0);
+                    p.rect_filled(
+                        Rect::from_min_size(min, vec2(5.0, 5.0)),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(r, g, b, alpha),
+                    );
+                }
+            }
+        }
+        Icon::Blur => {
+            // Soft dot: rings fading outwards.
+            let [r, g, b, _] = s.color.to_array();
+            for (radius, alpha) in [(8.5, 45), (6.0, 100), (3.5, 255)] {
+                p.circle_filled(c, radius, Color32::from_rgba_unmultiplied(r, g, b, alpha));
+            }
+        }
+        Icon::Undo | Icon::Redo => {
+            // A curved arrow: arc over the top, arrowhead on the left (undo) or right (redo).
+            let dir = if matches!(icon, Icon::Undo) { 1.0 } else { -1.0 };
+            let r = 6.0;
+            let arc: Vec<Pos2> = (0..=14)
+                .map(|i| {
+                    let a = std::f32::consts::PI * i as f32 / 14.0;
+                    pt(dir * r * a.cos(), 3.0 - r * a.sin())
+                })
+                .collect();
+            line(arc);
+            // End of the arc is at (-dir*r, 3); the head points downwards.
+            let tip = pt(-dir * r, 7.0);
+            line(vec![pt(-dir * r - 4.0, 2.5), tip, pt(-dir * r + 4.0, 2.5)]);
+        }
+        Icon::Scroll => {
+            // A tall page with a down arrow inside.
+            p.rect_stroke(Rect::from_center_size(c, vec2(12.0, 17.0)), 2.0, s);
+            line(vec![pt(0.0, -5.0), pt(0.0, 4.0)]);
+            line(vec![pt(-3.0, 1.0), pt(0.0, 4.0), pt(3.0, 1.0)]);
+        }
+        Icon::Pin => {
+            // Push pin: round head, cross bar, needle.
+            p.circle_stroke(pt(0.0, -4.5), 3.5, s);
+            line(vec![pt(-6.0, 0.5), pt(6.0, 0.5)]);
+            line(vec![pt(0.0, 0.5), pt(0.0, 8.5)]);
+        }
+        Icon::Save => {
+            // Down arrow into a tray.
+            line(vec![pt(0.0, -8.0), pt(0.0, 3.0)]);
+            line(vec![pt(-4.0, -1.0), pt(0.0, 3.0), pt(4.0, -1.0)]);
+            line(vec![pt(-8.0, 2.0), pt(-8.0, 7.5), pt(8.0, 7.5), pt(8.0, 2.0)]);
+        }
+        Icon::Cancel => {
+            line(vec![pt(-6.0, -6.0), pt(6.0, 6.0)]);
+            line(vec![pt(6.0, -6.0), pt(-6.0, 6.0)]);
+        }
+        Icon::Copy => {
+            // Two overlapping sheets.
+            p.rect_stroke(Rect::from_min_size(pt(-7.0, -7.0), vec2(10.0, 11.0)), 2.0, s);
+            p.rect_filled(
+                Rect::from_min_size(pt(-3.0, -3.0), vec2(10.0, 11.0)),
+                2.0,
+                p.ctx().style().visuals.window_fill,
+            );
+            p.rect_stroke(Rect::from_min_size(pt(-3.0, -3.0), vec2(10.0, 11.0)), 2.0, s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {}); // loads the fonts
+        ctx
+    }
+
+    fn editor() -> Editor {
+        let shot = Shot { width: 200, height: 100, rgba: vec![255; 200 * 100 * 4] };
+        Editor::new(shot, Vec::new(), Pos2::ZERO, (0, 0), Arc::new(Mutex::new(None)))
+    }
+
+    fn line(a: Pos2, b: Pos2) -> Mark {
+        Mark::Line { a, b, mid: a.lerp(b, 0.5), arrow: true, color: Color32::RED, width: 3.0 }
+    }
+
+    #[test]
+    fn hits_strokes_with_some_slack() {
+        let ctx = ctx();
+        let l = line(pos2(10.0, 10.0), pos2(110.0, 10.0));
+        assert!(mark_hit(&ctx, &l, pos2(60.0, 10.0)));
+        assert!(mark_hit(&ctx, &l, pos2(60.0, 15.0))); // near the line
+        assert!(!mark_hit(&ctx, &l, pos2(60.0, 30.0)));
+        // A bent line is hit along its curve, not along the straight chord.
+        let bent = Mark::Line {
+            a: pos2(0.0, 0.0), b: pos2(100.0, 0.0), mid: pos2(50.0, 40.0),
+            arrow: false, color: Color32::RED, width: 3.0,
+        };
+        assert!(mark_hit(&ctx, &bent, pos2(50.0, 40.0)));
+        assert!(!mark_hit(&ctx, &bent, pos2(50.0, 0.0)));
+    }
+
+    #[test]
+    fn rectangles_are_hit_on_the_border_only() {
+        let ctx = ctx();
+        let r = Mark::Rect { a: pos2(0.0, 0.0), b: pos2(100.0, 80.0), color: Color32::RED, width: 3.0 };
+        assert!(mark_hit(&ctx, &r, pos2(0.0, 40.0)));
+        assert!(mark_hit(&ctx, &r, pos2(50.0, 82.0)));
+        assert!(!mark_hit(&ctx, &r, pos2(50.0, 40.0)));
+    }
+
+    #[test]
+    fn text_is_hit_inside_its_box() {
+        let ctx = ctx();
+        let t = Mark::Text { pos: pos2(10.0, 10.0), text: "Hello".into(), color: Color32::RED, size: 20.0 };
+        assert!(mark_hit(&ctx, &t, pos2(20.0, 20.0)));
+        assert!(!mark_hit(&ctx, &t, pos2(200.0, 20.0)));
+        let r = mark_bounds(&ctx, &t);
+        assert!(r.width() > 30.0 && r.height() > 15.0, "{r:?}");
+    }
+
+    #[test]
+    fn topmost_mark_wins() {
+        let ctx = ctx();
+        let mut ed = editor();
+        ed.push_mark(line(pos2(0.0, 50.0), pos2(100.0, 50.0)));
+        ed.push_mark(line(pos2(50.0, 0.0), pos2(50.0, 100.0)));
+        assert_eq!(ed.hit_mark(&ctx, pos2(50.0, 50.0)), Some(1));
+        assert_eq!(ed.hit_mark(&ctx, pos2(10.0, 50.0)), Some(0));
+        assert_eq!(ed.hit_mark(&ctx, pos2(10.0, 10.0)), None);
+    }
+
+    #[test]
+    fn move_delete_undo_redo() {
+        let ctx = ctx();
+        let mut ed = editor();
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        ed.push_mark(line(pos2(10.0, 10.0), pos2(60.0, 10.0)));
+        let original = ed.marks.clone();
+
+        // Drag the line 20 points down (grabbed away from its middle bend dot).
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(15.0, 10.0));
+        assert!(matches!(ed.drag, Drag::MoveMark { index: 0, .. }));
+        ed.continue_drag(pos2(15.0, 20.0), sel);
+        ed.continue_drag(pos2(15.0, 30.0), sel);
+        ed.end_drag();
+        let Mark::Line { a, b, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*a, *b), (pos2(10.0, 30.0), pos2(60.0, 30.0)));
+
+        ed.undo();
+        assert!(ed.marks == original, "undo restores the position");
+        ed.redo();
+        let Mark::Line { a, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!(*a, pos2(10.0, 30.0));
+
+        // Pressing on a mark without moving it leaves no extra undo step.
+        let steps = ed.history.len();
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(15.0, 30.0));
+        assert!(matches!(ed.drag, Drag::MoveMark { .. }));
+        ed.end_drag();
+        assert_eq!(ed.history.len(), steps);
+
+        // Delete the picked mark, then undo the delete.
+        ed.picked = Some(0);
+        ed.delete_picked();
+        assert!(ed.marks.is_empty());
+        ed.undo();
+        assert_eq!(ed.marks.len(), 1);
+    }
+
+    #[test]
+    fn wheel_resizes_the_last_drawn_mark_in_one_undo_step() {
+        let mut ed = editor();
+        ed.width = 3.0;
+        ed.current = Some(line(pos2(10.0, 10.0), pos2(90.0, 10.0)));
+        ed.drag = Drag::Draw;
+        ed.end_drag();
+        assert_eq!(ed.picked, Some(0), "a new mark stays picked");
+        let steps = ed.history.len();
+
+        // Three wheel notches in quick succession.
+        for (k, t) in [1.0, 1.1, 1.2].into_iter().enumerate() {
+            ed.width = 4.0 + k as f32;
+            ed.restyle_picked(t, true, false);
+        }
+        let Mark::Line { width, color, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*width, *color), (6.0, Color32::RED), "size changed, colour kept");
+        assert_eq!(ed.history.len(), steps + 1, "one undo step for the burst");
+        ed.undo();
+        let Mark::Line { width, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!(*width, 3.0);
+    }
+
+    #[test]
+    fn picking_loads_the_marks_style() {
+        let mut ed = editor();
+        ed.push_mark(Mark::Pen {
+            points: vec![pos2(0.0, 0.0), pos2(10.0, 10.0)],
+            color: Color32::from_rgba_unmultiplied(0, 200, 0, 100), // marker
+            width: 20.0,
+        });
+        ed.width = 1.0;
+        ed.pick(0);
+        assert_eq!(ed.width, 5.0);
+        assert_eq!(ed.color, Color32::from_rgb(0, 200, 0));
+        // Recolouring a marker keeps it translucent.
+        ed.color = Color32::from_rgb(0, 0, 255);
+        ed.restyle_picked(5.0, false, true);
+        let Mark::Pen { color, width, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*color, *width), (Color32::from_rgba_unmultiplied(0, 0, 255, 100), 20.0));
+    }
+
+    /// Timing check: `cargo test --release --bin snip rebuild_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn rebuild_speed() {
+        let ctx = ctx();
+        let shot = Shot { width: 1920, height: 1080, rgba: vec![128; 1920 * 1080 * 4] };
+        let mut ed = Editor::new(shot, Vec::new(), Pos2::ZERO, (0, 0), Arc::new(Mutex::new(None)));
+        ed.scale = 1.25;
+        ed.marks.push(Mark::Effect { a: pos2(100.0, 100.0), b: pos2(600.0, 500.0), kind: Effect::Blur, strength: 12.0 });
+        ed.marks.push(Mark::Effect { a: pos2(700.0, 100.0), b: pos2(1200.0, 500.0), kind: Effect::Mosaic, strength: 14.0 });
+        ed.rebuild_effects(&ctx);
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            ed.rebuild_effects(&ctx);
+        }
+        println!("rebuild: {:.1} ms each", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
+        let ms = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            for _ in 0..20 {
+                f();
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / 20.0
+        };
+        let mut img = ed.original.clone();
+        println!("clone: {:.1} ms", ms(&mut || img = ed.original.clone()));
+        println!("blur 625x500 r15: {:.1} ms", ms(&mut || raster::blur(&mut img, 125, 125, 750, 625, 15)));
+        println!("mosaic 625x500: {:.1} ms", ms(&mut || raster::pixelate(&mut img, 875, 125, 1500, 625, 18)));
+        println!("to ColorImage: {:.1} ms", ms(&mut || {
+            let _ = egui::ColorImage::from_rgba_unmultiplied([1920, 1080], &img.rgba);
+        }));
+    }
+
+    #[test]
+    fn reediting_text_is_one_undo_step() {
+        let mut ed = editor();
+        ed.push_mark(Mark::Text { pos: pos2(5.0, 5.0), text: "old".into(), color: Color32::BLUE, size: 22.0 });
+        ed.reedit_text(0);
+        assert!(ed.marks.is_empty());
+        assert_eq!(ed.color, Color32::BLUE);
+        assert!((ed.text_size() - 22.0).abs() < 0.01, "same size as before");
+        ed.typing.as_mut().unwrap().text = "new".into();
+        ed.commit_text();
+        let Mark::Text { text, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!(text, "new");
+        ed.undo();
+        let Mark::Text { text, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!(text, "old");
+    }
+}

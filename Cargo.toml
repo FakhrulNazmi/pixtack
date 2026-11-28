@@ -1,0 +1,25 @@
+[package]
+name = "snip"
+version = "0.1.0"
+edition = "2021"
+description = "A small Snipaste-style screenshot, annotate and pin tool"
+
+[dependencies]
+anyhow = "1"
+eframe = "0.29"                 # window + immediate-mode UI (egui)
+xcap = "0.4"                    # cross-platform screen capture
+arboard = "3"                   # clipboard (text + images)
+rfd = "0.15"                    # native "Save as" dialog
+image = { version = "0.25", default-features = false, features = ["png"] }
+global-hotkey = "0.6"           # F1 hotkey for daemon mode
+device_query = "2"              # mouse position (which monitor to capture)
+ab_glyph = "0.2"                # draws text into the exported image
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.27.0"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_Security"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
