@@ -136,6 +136,12 @@ Things testers may run into:
   link instead.
 - To quit: right-click the tray icon → Quit.
 
+## Docs
+
+- [docs/plan.md](docs/plan.md): what's next, in order
+- [docs/Comparison.md](docs/Comparison.md): performance and features compared with Snipaste, PixPin, ShareX, Flameshot and the Snipping Tool
+- [docs/notes.md](docs/notes.md): development notes, implementation details, test checklist
+
 ## How it's built
 
 | File | Job |
