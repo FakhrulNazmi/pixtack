@@ -283,6 +283,21 @@ mod tests {
         assert!(pos.windows(2).all(|p| p[0] < p[1]));
     }
 
+    /// Read whatever is on the main screen right now and time it:
+    /// `cargo test --release --bin pixtack ocr_screen -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ocr_screen() {
+        let monitor = xcap::Monitor::all().unwrap().into_iter().next().unwrap();
+        let img = monitor.capture_image().unwrap();
+        let shot = Shot { width: img.width(), height: img.height(), rgba: img.into_raw() };
+        recognize(&shot).unwrap(); // warm up the engine
+        let t = std::time::Instant::now();
+        let r = recognize(&shot).unwrap();
+        println!("{}x{}: {} lines in {:?}
+{}", shot.width, shot.height, r.lines, t.elapsed(), r.text);
+    }
+
     #[test]
     fn cuts_land_on_blank_rows() {
         // Text-like bands of 12 dark rows every 30 rows.

@@ -57,7 +57,7 @@ sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
 **Editing** (after a region is chosen)
 
 The drawing tools are in the bar under the selection. The action icons (undo, redo,
-scroll, pin, save, cancel, copy) are in a column to the right of it. Hover an icon to
+scroll, pin, save, copy text, cancel, copy) are in a column to the right of it. Hover an icon to
 see its name and shortcut.
 
 | Action | Key / mouse |
@@ -80,10 +80,17 @@ see its name and shortcut.
 | Copy & close | Enter, Ctrl+C, or double-click |
 | Save as PNG | Ctrl+S |
 | Pin to screen | F3 |
+| Copy the text in it (OCR) | **Text** icon (corners around a T), or Ctrl+T |
 | Scrolling capture | **Scroll** icon (see below) |
 | Cancel | Esc or right-click |
 
 Clicking the active tool again switches back to **Move**.
+
+**Copy text (OCR)** reads the selection as it looks now, so text under mosaic/blur stays
+hidden. It uses Windows' built-in, offline OCR in the languages installed in Windows
+(Settings → Time & language → Language & region). The text goes to the clipboard,
+"Copied N lines" shows briefly and the editor closes. If nothing is found, the editor
+stays open. Windows only.
 
 **Scrolling capture**
 
@@ -104,6 +111,7 @@ Copy / Save / Pin (Enter = Copy, Esc = cancel).
 | Move | drag |
 | Zoom | scroll wheel |
 | Edit (annotate the pin) | right-click → **Edit**, or Ctrl+E |
+| Copy text (OCR) | right-click → **Copy text**, or Ctrl+T |
 | Copy / Save / Reset zoom / Close | right-click menu |
 | Copy | Ctrl+C |
 | Close | Esc or double-click |

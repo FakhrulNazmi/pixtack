@@ -1,12 +1,13 @@
 //! A borderless, always-on-top window showing one image (Snipaste's "pin").
 //! Drag to move, scroll to zoom, right-click for a menu (Edit reopens the editor),
-//! Ctrl+E to edit, Esc / double-click to close.
+//! Ctrl+E to edit, Ctrl+T to copy its text (OCR), Esc / double-click to close.
 
 use crate::output::{self, Shot, PIN_PREFIX};
 use crate::raster;
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, pos2, vec2, Color32, Key, Rect, Stroke, TextureHandle, TextureOptions};
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
 
 pub fn run_from_file(path: &str, at: Option<(f32, f32)>) -> Result<()> {
     let path = Path::new(path);
@@ -80,6 +81,10 @@ struct Pin {
     texture: Option<TextureHandle>,
     zoom: f32,
     sized: bool,
+    /// OCR running in the background; it sends back the message to show.
+    ocr_job: Option<Receiver<String>>,
+    /// A short message in the corner ("Copied 3 lines"), and until when.
+    notice: Option<(String, f64)>,
 }
 
 impl Pin {
@@ -89,6 +94,8 @@ impl Pin {
             texture: None,
             zoom: 1.0,
             sized: false,
+            ocr_job: None,
+            notice: None,
         }
     }
 
@@ -103,6 +110,50 @@ impl Pin {
         match output::spawn_edit(&self.shot, x, y) {
             Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(e) => eprintln!("edit failed: {e}"),
+        }
+    }
+
+    /// Read the pin's text on a background thread and copy it to the clipboard.
+    fn copy_text(&mut self, ctx: &egui::Context) {
+        if self.ocr_job.is_some() || !crate::ocr::AVAILABLE {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (shot, ctx2) = (self.shot.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let msg = match crate::ocr::recognize(&shot) {
+                Ok(t) if t.lines > 0 => match output::copy_text(&t.text) {
+                    Ok(()) => t.summary(),
+                    Err(e) => format!("Copy failed: {e}"),
+                },
+                Ok(t) => t.summary(),
+                Err(e) => e.to_string(),
+            };
+            let _ = tx.send(msg);
+            ctx2.request_repaint();
+        });
+        self.ocr_job = Some(rx);
+        self.notice = Some(("Reading text…".to_owned(), f64::INFINITY));
+    }
+
+    fn poll_ocr(&mut self, ctx: &egui::Context, now: f64) {
+        if let Some(rx) = &self.ocr_job {
+            match rx.try_recv() {
+                Ok(msg) => {
+                    let secs = if msg.starts_with("Copied") { 1.5 } else { 4.0 };
+                    self.notice = Some((msg, now + secs));
+                    self.ocr_job = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.ocr_job = None,
+            }
+        }
+        if let Some((_, until)) = &self.notice {
+            if now >= *until {
+                self.notice = None;
+            } else if until.is_finite() {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+            }
         }
     }
 
@@ -152,6 +203,11 @@ impl eframe::App for Pin {
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::E)) {
             self.edit(ctx);
         }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::T)) {
+            self.copy_text(ctx);
+        }
+        let now = ctx.input(|i| i.time);
+        self.poll_ocr(ctx, now);
         if scroll != 0.0 {
             let factor = if scroll > 0.0 { 1.1 } else { 1.0 / 1.1 };
             self.zoom = (self.zoom * factor).clamp(0.1, 8.0);
@@ -175,6 +231,14 @@ impl eframe::App for Pin {
                     0.0,
                     Stroke::new(1.0_f32, Color32::from_rgb(0, 174, 255)),
                 );
+                if let Some((msg, _)) = &self.notice {
+                    let font = egui::FontId::proportional(13.0);
+                    let galley = painter.layout_no_wrap(msg.clone(), font, Color32::WHITE);
+                    let at = resp.rect.left_bottom() + vec2(6.0, -6.0 - galley.size().y);
+                    let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
+                    painter.rect_filled(bg, 4.0, Color32::from_black_alpha(190));
+                    painter.galley(at, galley, Color32::WHITE);
+                }
 
                 if resp.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -195,6 +259,15 @@ impl eframe::App for Pin {
                     if ui.button("Copy").clicked() {
                         output::copy_in_background(self.shot.clone());
                         ui.close_menu();
+                    }
+                    if crate::ocr::AVAILABLE
+                        && ui
+                            .button("Copy text")
+                            .on_hover_text("Read the text in this image and copy it (Ctrl+T)")
+                            .clicked()
+                    {
+                        ui.close_menu();
+                        self.copy_text(ctx);
                     }
                     if ui.button("Save as…").clicked() {
                         ui.close_menu();

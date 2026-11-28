@@ -18,16 +18,18 @@ TAKE A SCREENSHOT
 - Hover over a window and click to capture it, or drag to select any area.
 - Draw on it with the tools under the selection: rectangle, arrow, pen,
   text, mosaic/blur (to hide private info). Mouse wheel = thicker/thinner.
-- The icons on the right: undo, redo, scrolling capture, pin, save, cancel, copy.
+- The icons on the right: undo, redo, scrolling capture, pin, save,
+  copy text, cancel, copy.
 - Enter = copy to clipboard (paste into Word, chat, email...)
   Ctrl+S = save as PNG.   F3 = pin it on screen.   Esc = cancel.
+  Ctrl+T = copy the TEXT in the selection (paste it anywhere).
 
 PIN (KEEP AN IMAGE ON TOP OF EVERYTHING)
 ----------------------------------------
 - F3 in the editor pins your selection. F3 outside the editor pins whatever
   you last copied (an image, a color code like #FF5733, or any text).
 - Drag a pin to move it, mouse wheel to zoom, Esc or double-click to close.
-- Right-click a pin -> Edit to draw on it again.
+- Right-click a pin -> Edit to draw on it again, or Copy text.
 
 LONG PAGES (SCROLLING CAPTURE)
 ------------------------------

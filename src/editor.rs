@@ -111,6 +111,7 @@ struct Keys {
     copy: bool,
     save: bool,
     pin: bool,
+    ocr: bool,
     undo: bool,
     redo: bool,
     arrows: Vec2,
@@ -128,6 +129,7 @@ enum Action {
     Save,
     Pin,
     Scroll,
+    Ocr, // handled inside the editor, never turned into a Done
 }
 
 /// What to do once the overlay has closed.
@@ -396,7 +398,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
         Some(Done::Text(text)) => output::copy_text(&text)?,
         Some(Done::Scroll(job)) => job.spawn()?,
         // Scroll is always turned into Done::Scroll before the overlay closes.
-        Some(Done::Image(Action::Scroll, _)) => {}
+        Some(Done::Image(Action::Scroll | Action::Ocr, _)) => {}
         None => {}
     }
     Ok(())
@@ -447,6 +449,12 @@ struct Editor {
     f3_down: bool,
     /// Tall-image mode: how far the image is scrolled up, in points.
     tall: Option<f32>,
+    /// OCR running on a background thread.
+    ocr_job: Option<std::sync::mpsc::Receiver<anyhow::Result<crate::ocr::OcrText>>>,
+    /// A short message over the selection ("Copied 3 lines"), and until when.
+    notice: Option<(String, f64)>,
+    /// Close the overlay at this time (after showing "Copied ...").
+    close_at: Option<f64>,
 }
 
 impl Editor {
@@ -491,6 +499,9 @@ impl Editor {
             keyboard: std::panic::catch_unwind(device_query::DeviceState::new).ok(),
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
+            ocr_job: None,
+            notice: None,
+            close_at: None,
         }
     }
 
@@ -627,6 +638,79 @@ impl Editor {
             Color32::BLACK,
         );
         p.text(at, Align2::LEFT_CENTER, &label, font, Color32::WHITE);
+    }
+
+    // ---------- OCR ----------
+
+    /// Read the text in the selection (as it looks now, marks included) on a
+    /// background thread; `poll_ocr` picks up the result.
+    fn start_ocr(&mut self, ctx: &egui::Context) {
+        if self.ocr_job.is_some() || self.close_at.is_some() || self.selection.is_none() {
+            return;
+        }
+        self.commit_text();
+        if self.effects_dirty {
+            self.rebuild_effects(ctx);
+        }
+        let img = self.render();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::ocr::recognize(&img));
+            ctx.request_repaint();
+        });
+        self.ocr_job = Some(rx);
+        self.notice = Some(("Reading text…".to_owned(), f64::INFINITY));
+    }
+
+    fn poll_ocr(&mut self, ctx: &egui::Context, now: f64) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.ocr_job {
+            let result = match rx.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err(anyhow!("OCR stopped unexpectedly")),
+                Ok(r) => r,
+            };
+            self.ocr_job = None;
+            match result {
+                Ok(t) if t.lines > 0 => {
+                    // Copied once the overlay has closed, like a picked color.
+                    self.notice = Some((t.summary(), now + 0.7));
+                    self.close_at = Some(now + 0.7);
+                    *self.outcome.lock().unwrap() = Some(Done::Text(t.text));
+                }
+                Ok(t) => self.notice = Some((t.summary(), now + 1.5)),
+                Err(e) => self.notice = Some((e.to_string(), now + 4.0)),
+            }
+        }
+        if let Some(t) = self.close_at {
+            if now >= t {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        if let Some((_, until)) = &self.notice {
+            if now >= *until {
+                self.notice = None;
+            } else if until.is_finite() {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+            }
+        }
+    }
+
+    /// The OCR message, centred on the selection.
+    fn draw_notice(&self, ctx: &egui::Context) {
+        let Some((msg, _)) = &self.notice else { return };
+        let at = self.selection.map_or(ctx.screen_rect().center(), |r| r.center());
+        egui::Area::new(egui::Id::new("pixtack-notice"))
+            .order(egui::Order::Tooltip)
+            .pivot(Align2::CENTER_CENTER)
+            .fixed_pos(at)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new(msg).size(15.0).strong());
+                });
+            });
     }
 
     fn finish_color(&mut self, ctx: &egui::Context, text: String) {
@@ -1570,6 +1654,7 @@ impl eframe::App for Editor {
         }
         let tex_id = self.texture.as_ref().unwrap().id();
         let screen = ctx.screen_rect();
+        self.poll_ocr(ctx, now);
 
         // ---- keyboard ----
         let typing = self.typing.is_some();
@@ -1597,6 +1682,7 @@ impl eframe::App for Editor {
                     || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 save: cmd && i.key_pressed(Key::S),
                 pin: i.key_pressed(Key::F3),
+                ocr: cmd && i.key_pressed(Key::T),
                 undo: cmd && !i.modifiers.shift && i.key_pressed(Key::Z),
                 redo: cmd
                     && (i.key_pressed(Key::Y) || (i.modifiers.shift && i.key_pressed(Key::Z))),
@@ -1645,6 +1731,9 @@ impl eframe::App for Editor {
                 }
                 if keys.pin {
                     return self.finish(ctx, Some(Action::Pin));
+                }
+                if keys.ocr && crate::ocr::AVAILABLE {
+                    self.start_ocr(ctx);
                 }
                 if keys.undo {
                     self.undo();
@@ -2069,6 +2158,12 @@ impl eframe::App for Editor {
                             if icon_button(ui, Icon::Save, "Save (Ctrl+S)").clicked() {
                                 action = Some(Action::Save);
                             }
+                            if crate::ocr::AVAILABLE
+                                && icon_button(ui, Icon::Ocr, "Copy text (OCR) (Ctrl+T)")
+                                    .clicked()
+                            {
+                                action = Some(Action::Ocr);
+                            }
                             ui.separator();
                             if icon_button(ui, Icon::Cancel, "Cancel (Esc)").clicked() {
                                 cancel = true;
@@ -2087,8 +2182,11 @@ impl eframe::App for Editor {
                 });
         }
 
+        self.draw_notice(ctx);
         if cancel {
             self.finish(ctx, None);
+        } else if matches!(action, Some(Action::Ocr)) {
+            self.start_ocr(ctx);
         } else if action.is_some() {
             self.finish(ctx, action);
         }
@@ -2115,6 +2213,7 @@ enum Icon {
     Save,
     Cancel,
     Copy,
+    Ocr,
 }
 
 /// A square button with a hand-drawn icon (no icon font needed).
@@ -2248,6 +2347,14 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             line(vec![pt(0.0, -8.0), pt(0.0, 3.0)]);
             line(vec![pt(-4.0, -1.0), pt(0.0, 3.0), pt(4.0, -1.0)]);
             line(vec![pt(-8.0, 2.0), pt(-8.0, 7.5), pt(8.0, 7.5), pt(8.0, 2.0)]);
+        }
+        Icon::Ocr => {
+            // Scan corners around a "T": text being read.
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                line(vec![pt(8.0 * sx, 3.5 * sy), pt(8.0 * sx, 8.0 * sy), pt(3.5 * sx, 8.0 * sy)]);
+            }
+            line(vec![pt(-4.0, -4.0), pt(4.0, -4.0)]);
+            line(vec![pt(0.0, -4.0), pt(0.0, 4.5)]);
         }
         Icon::Cancel => {
             line(vec![pt(-6.0, -6.0), pt(6.0, 6.0)]);
