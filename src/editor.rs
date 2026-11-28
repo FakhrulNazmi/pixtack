@@ -264,12 +264,12 @@ pub fn run() -> Result<()> {
     run_with(capture_screen(None)?, None, false)
 }
 
-/// Edit a pinned image: `snip edit <file.png> <x> <y>`, where x, y is the pin's
+/// Edit a pinned image: `pixtack edit <file.png> <x> <y>`, where x, y is the pin's
 /// top-left in physical desktop pixels. The image is laid over a fresh capture of
 /// that spot and pre-selected, so the editor opens straight into annotation.
 pub fn run_edit(args: &[String]) -> Result<()> {
     let (Some(path), Some(x), Some(y)) = (args.first(), args.get(1), args.get(2)) else {
-        return Err(anyhow!("usage: snip edit <image.png> <x> <y>"));
+        return Err(anyhow!("usage: pixtack edit <image.png> <x> <y>"));
     };
     let (x, y): (i32, i32) = (x.parse()?, y.parse()?);
     let path = std::path::Path::new(path);
@@ -314,14 +314,14 @@ pub fn run_edit(args: &[String]) -> Result<()> {
 }
 
 #[cfg(windows)]
-const EDITOR_MUTEX: &str = r"Local\snip-editor-open";
+const EDITOR_MUTEX: &str = r"Local\pixtack-editor-open";
 
 #[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Is an editor open in any snip process? (Lets the daemon leave F3 to it.)
+/// Is an editor open in any pixtack process? (Lets the daemon leave F3 to it.)
 /// Windows only for now; elsewhere the daemon only knows about editors it started.
 pub fn editor_is_open() -> bool {
     #[cfg(windows)]
@@ -355,7 +355,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("snip")
+            .with_title("Pixtack")
             // Cover the captured monitor exactly. `with_fullscreen(true)` is not
             // applied at creation on Windows, which left a small 400x300 window.
             .with_inner_size(cap.size)
@@ -369,7 +369,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
 
     let app_outcome = outcome.clone();
     eframe::run_native(
-        "snip",
+        "pixtack",
         options,
         Box::new(move |_cc| {
             let mut editor = Editor::new(
@@ -593,7 +593,7 @@ impl Editor {
     fn draw_size_hint(&self, ctx: &egui::Context, hover: Pos2) {
         let p = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
-            egui::Id::new("snip-size-hint"),
+            egui::Id::new("pixtack-size-hint"),
         ));
         let (diameter, label) = match self.tool {
             Tool::Text => (self.text_size(), format!("{:.0} pt", self.text_size())),
@@ -694,7 +694,7 @@ impl Editor {
 
         let p = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
-            egui::Id::new("snip-magnifier"),
+            egui::Id::new("pixtack-magnifier"),
         ));
         p.rect_filled(
             mag.union(info).expand(1.0),
@@ -1936,7 +1936,7 @@ impl eframe::App for Editor {
         let text_font = FontId::proportional(self.text_size());
         let text_color = self.color;
         if let Some(t) = self.typing.as_mut() {
-            egui::Area::new(egui::Id::new(("snip-text", t.id)))
+            egui::Area::new(egui::Id::new(("pixtack-text", t.id)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(t.pos)
                 .show(ctx, |ui| {
@@ -1983,7 +1983,7 @@ impl eframe::App for Editor {
                 (Align2::RIGHT_BOTTOM, pos2(sel.max.x.min(screen.max.x - 6.0), y))
             };
 
-            egui::Area::new(egui::Id::new("snip-toolbar"))
+            egui::Area::new(egui::Id::new("pixtack-toolbar"))
                 .order(egui::Order::Foreground)
                 .pivot(pivot)
                 .fixed_pos(at)
@@ -2038,7 +2038,7 @@ impl eframe::App for Editor {
                 // No room on the right: sit just inside the selection's right edge.
                 (Align2::RIGHT_TOP, pos2(sel.max.x - 6.0, top))
             };
-            egui::Area::new(egui::Id::new("snip-actions"))
+            egui::Area::new(egui::Id::new("pixtack-actions"))
                 .order(egui::Order::Foreground)
                 .pivot(pivot)
                 .fixed_pos(at)
@@ -2057,7 +2057,7 @@ impl eframe::App for Editor {
                                 ui,
                                 Icon::Scroll,
                                 "Scrolling capture: scroll the window yourself, \
-                                 snip stitches it into one long image",
+                                 Pixtack stitches it into one long image",
                             )
                             .clicked()
                             {
@@ -2412,7 +2412,7 @@ mod tests {
         assert_eq!((*color, *width), (Color32::from_rgba_unmultiplied(0, 0, 255, 100), 20.0));
     }
 
-    /// Timing check: `cargo test --release --bin snip rebuild_speed -- --ignored --nocapture`
+    /// Timing check: `cargo test --release --bin pixtack rebuild_speed -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn rebuild_speed() {

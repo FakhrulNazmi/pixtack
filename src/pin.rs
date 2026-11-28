@@ -54,7 +54,7 @@ pub fn run_from_clipboard() -> Result<()> {
 
 fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("snip – pinned")
+        .with_title("Pixtack – pinned")
         .with_decorations(false)
         .with_resizable(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
@@ -68,7 +68,7 @@ fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "snip-pin",
+        "pixtack-pin",
         options,
         Box::new(move |_cc| Ok(Box::new(Pin::new(shot)))),
     )

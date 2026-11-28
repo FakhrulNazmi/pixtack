@@ -1,16 +1,16 @@
-snip - screenshot tool (test version)
-=====================================
+Pixtack - screenshot tool (test version)
+========================================
 
-Thanks for testing! Nothing to install: snip.exe is the whole app.
+Thanks for testing! Nothing to install: pixtack.exe is the whole app.
 
 START
 -----
-1. Unzip, then double-click snip.exe.
+1. Unzip, then double-click pixtack.exe.
 2. If Windows says "Windows protected your PC":
    click "More info", then "Run anyway". (The app isn't signed yet.)
 3. A small blue icon appears near the clock, bottom-right.
    If you don't see it, click the ^ arrow next to the clock.
-   snip is now running in the background.
+   Pixtack is now running in the background.
 
 TAKE A SCREENSHOT
 -----------------

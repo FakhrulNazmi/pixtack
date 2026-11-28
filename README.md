@@ -1,12 +1,12 @@
-# snip — a Snipaste-style screenshot tool in Rust
+# Pixtack — a Snipaste-style screenshot tool in Rust
 
 Capture a region, mark it up, then copy, save or pin it on top of your other windows.
 Also: scrolling capture of long pages, pinning the clipboard, and re-editing pins.
 
 ## Quick start (Windows)
 
-Double-click `snip.exe`. A blue tray icon appears near the clock (look under the **^**
-arrow if Windows hides it). snip now waits in the background:
+Double-click `pixtack.exe`. A blue tray icon appears near the clock (look under the **^**
+arrow if Windows hides it). Pixtack now waits in the background:
 
 - **F1**: take a screenshot
 - **F3**: pin whatever is on the clipboard (or, inside the editor, pin the selection)
@@ -18,12 +18,12 @@ exe isn't signed. Click **More info → Run anyway**.
 ## Build & run
 
 ```bash
-cargo build --release            # → target/release/snip.exe
+cargo build --release            # → target/release/pixtack.exe
 cargo run --release              # start in the background (tray icon, F1 / F3)
 cargo run --release -- capture   # take one screenshot right now
 ```
 
-On Windows the C runtime is built into the exe (`.cargo/config.toml`), so `snip.exe`
+On Windows the C runtime is built into the exe (`.cargo/config.toml`), so `pixtack.exe`
 runs on its own on another PC with no installer. See [Sharing a test build](#sharing-a-test-build).
 
 Linux needs a few system libraries first (Debian/Ubuntu):
@@ -37,10 +37,10 @@ sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
 
 | Command | What it does |
 |---|---|
-| `snip` / `snip daemon` | stay in the background: F1 capture, F3 pin clipboard, tray icon (Windows) |
-| `snip capture` | take one screenshot and open the editor |
-| `snip pin <file.png> [x y]` | pin an image (optionally at x, y) |
-| `snip pin-clipboard` | pin the clipboard (image, color code or text) |
+| `pixtack` / `pixtack daemon` | stay in the background: F1 capture, F3 pin clipboard, tray icon (Windows) |
+| `pixtack capture` | take one screenshot and open the editor |
+| `pixtack pin <file.png> [x y]` | pin an image (optionally at x, y) |
+| `pixtack pin-clipboard` | pin the clipboard (image, color code or text) |
 
 ## Controls
 
@@ -119,13 +119,13 @@ Pins whatever is on the clipboard: an image as is, a color code (`#FF5733`,
 
 ## Sharing a test build
 
-To let someone test snip without GitHub or Rust:
+To let someone test Pixtack without GitHub or Rust:
 
 1. `cargo build --release`
-2. Zip `target/release/snip.exe` together with `dist/HOW-TO-TEST.txt` and send the zip
+2. Zip `target/release/pixtack.exe` together with `dist/HOW-TO-TEST.txt` and send the zip
    (email, Google Drive, WhatsApp, USB stick...). The exe is a single file, about 5 MB,
    with nothing to install.
-3. The tester unzips it, double-clicks `snip.exe`, and follows the text file.
+3. The tester unzips it, double-clicks `pixtack.exe`, and follows the text file.
 
 Things testers may run into:
 - **SmartScreen** ("Windows protected your PC"): More info → Run anyway. This shows for
@@ -154,7 +154,7 @@ Crates: `eframe`/`egui` (UI), `xcap` (capture), `arboard` (clipboard), `rfd` (fi
 
 Tests: `cargo test` (marks: hit-testing, moving, undo/redo, text re-editing).
 
-Debugging scrolling capture: set `SNIP_SCROLL_DEBUG=<folder>` to save every frame, a log
+Debugging scrolling capture: set `PIXTACK_SCROLL_DEBUG=<folder>` to save every frame, a log
 of the stitcher's decisions and the stitched result.
 
 ## Known limits
@@ -162,7 +162,7 @@ of the stitcher's decisions and the stitched result.
 - Multi-monitor: F1 captures the monitor the mouse is on (a selection can't span two
   monitors). With mixed display scaling, pins may land a few pixels off.
 - Background mode works on Windows and Linux/X11; the tray icon is Windows only. On macOS
-  (and Wayland), bind `snip capture` to a key in your system shortcut settings instead.
+  (and Wayland), bind `pixtack capture` to a key in your system shortcut settings instead.
 - Window detection uses the OS window list; on Windows a few hidden system windows may
   get highlighted.
 - Errors are not shown anywhere yet (there's no console in release builds).

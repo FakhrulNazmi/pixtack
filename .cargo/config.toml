@@ -1,4 +1,4 @@
-# Build the Microsoft C runtime into snip.exe, so it runs on PCs that don't
+# Build the Microsoft C runtime into pixtack.exe, so it runs on PCs that don't
 # have the Visual C++ Redistributable installed (no "VCRUNTIME140.dll missing").
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]

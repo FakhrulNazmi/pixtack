@@ -1,4 +1,4 @@
-//! What happens to a finished snip: clipboard, file, or pinned window.
+//! What happens to a finished capture: clipboard, file, or pinned window.
 
 use anyhow::Result;
 use std::borrow::Cow;
@@ -13,7 +13,7 @@ pub struct Shot {
     pub rgba: Vec<u8>,
 }
 
-pub const PIN_PREFIX: &str = "snip-pin-";
+pub const PIN_PREFIX: &str = "pixtack-pin-";
 
 fn timestamp() -> u64 {
     SystemTime::now()
@@ -82,7 +82,7 @@ pub fn save_png(shot: &Shot, path: &Path) -> Result<()> {
 pub fn save_dialog(shot: &Shot) -> Result<()> {
     let picked = rfd::FileDialog::new()
         .add_filter("PNG image", &["png"])
-        .set_file_name(format!("Snip_{}.png", timestamp()))
+        .set_file_name(format!("Pixtack_{}.png", timestamp()))
         .save_file();
     if let Some(mut path) = picked {
         if path.extension().is_none() {
@@ -127,7 +127,7 @@ pub fn spawn_edit(shot: &Shot, x: i32, y: i32) -> Result<()> {
     Ok(())
 }
 
-/// Hand an image to another snip process; the receiver deletes the file.
+/// Hand an image to another pixtack process; the receiver deletes the file.
 fn temp_png(shot: &Shot) -> Result<PathBuf> {
     let path: PathBuf = std::env::temp_dir().join(format!(
         "{PIN_PREFIX}{}-{}.png",

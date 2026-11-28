@@ -11,14 +11,14 @@ mod scroll;
 use anyhow::{anyhow, Result};
 
 const USAGE: &str = "\
-snip — screenshot, annotate, pin
+Pixtack — screenshot, annotate, pin
 
 USAGE:
-    snip                 start in the background with a tray icon (same as `snip daemon`)
-    snip daemon          stay in the background: F1 = capture, F3 = pin clipboard
-    snip capture         take one screenshot now and open the editor
-    snip pin <file.png> [x y]  pin an image on top of all windows (optionally at x, y)
-    snip pin-clipboard   pin whatever is on the clipboard (image, text or color)
+    pixtack                 start in the background with a tray icon (same as `pixtack daemon`)
+    pixtack daemon          stay in the background: F1 = capture, F3 = pin clipboard
+    pixtack capture         take one screenshot now and open the editor
+    pixtack pin <file.png> [x y]  pin an image on top of all windows (optionally at x, y)
+    pixtack pin-clipboard   pin whatever is on the clipboard (image, text or color)
 ";
 
 fn main() -> Result<()> {
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
         Some("pin") => {
             let path = args
                 .get(2)
-                .ok_or_else(|| anyhow!("usage: snip pin <image.png>"))?;
+                .ok_or_else(|| anyhow!("usage: pixtack pin <image.png>"))?;
             let at = match (args.get(3), args.get(4)) {
                 (Some(x), Some(y)) => x.parse().ok().zip(y.parse().ok()),
                 _ => None,

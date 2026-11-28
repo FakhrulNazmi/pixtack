@@ -1,4 +1,4 @@
-//! `snip daemon`: sit in the background and open the editor on F1.
+//! `pixtack daemon`: sit in the background and open the editor on F1.
 //! Each capture runs as its own process, which keeps the daemon tiny and
 //! sidesteps "only one event loop per process" limits.
 //! On Windows it also shows a tray icon: Capture, Pin clipboard, Restart, Quit.
@@ -16,7 +16,7 @@ use std::process::{Child, Command};
 pub fn run() -> Result<()> {
     eprintln!(
         "Daemon mode isn't supported on macOS yet (hotkeys need the app run loop).\n\
-         Bind `snip capture` to a key with the Shortcuts app instead."
+         Bind `pixtack capture` to a key with the Shortcuts app instead."
     );
     Ok(())
 }
@@ -85,7 +85,7 @@ pub fn run() -> Result<()> {
     register(&manager, capture_key)?;
     let pin_key = HotKey::new(None, Code::F3);
     register(&manager, pin_key)?;
-    println!("snip is running. F1 = capture, F3 = pin clipboard.");
+    println!("Pixtack is running. F1 = capture, F3 = pin clipboard.");
 
     let mut launcher = Launcher {
         exe: std::env::current_exe()?,
@@ -125,7 +125,7 @@ pub fn run() -> Result<()> {
         ])?;
         let tray = TrayIconBuilder::new()
             .with_icon(tray_image()?)
-            .with_tooltip("snip: F1 capture, F3 pin clipboard")
+            .with_tooltip("Pixtack: F1 capture, F3 pin clipboard")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;

@@ -1,7 +1,7 @@
 //! Scrolling capture: the user scrolls a window by hand while we keep
 //! grabbing the selected area and stitch the new rows onto a tall image.
 //!
-//! Runs as its own process (`snip scroll …`), started by the editor after its
+//! Runs as its own process (`pixtack scroll …`), started by the editor after its
 //! overlay has closed, so nothing of ours covers the content being captured.
 
 use crate::output::{self, Shot};
@@ -265,7 +265,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("snip – scrolling capture")
+            .with_title("Pixtack – scrolling capture")
             .with_decorations(false)
             .with_resizable(false)
             .with_window_level(egui::WindowLevel::AlwaysOnTop)
@@ -276,7 +276,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let pin_at = (job.area[0], job.area[1]);
     let app_result = result.clone();
     eframe::run_native(
-        "snip-scroll",
+        "pixtack-scroll",
         options,
         Box::new(move |_cc| Ok(Box::new(ScrollApp::new(job, app_result)))),
     )
@@ -344,8 +344,8 @@ impl ScrollApp {
             self.warn = true;
             return;
         };
-        // Debugging aid: SNIP_SCROLL_DEBUG=<folder> saves every frame and the verdict.
-        let debug = std::env::var_os("SNIP_SCROLL_DEBUG").map(std::path::PathBuf::from);
+        // Debugging aid: PIXTACK_SCROLL_DEBUG=<folder> saves every frame and the verdict.
+        let debug = std::env::var_os("PIXTACK_SCROLL_DEBUG").map(std::path::PathBuf::from);
         if let Some(dir) = &debug {
             self.frames += 1;
             let shot = Shot { width: w as u32, height: h as u32, rgba: frame.clone() };

@@ -3121,6 +3121,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixtack"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "arboard",
+ "device_query",
+ "eframe",
+ "global-hotkey",
+ "image 0.25.10",
+ "rfd",
+ "tray-icon",
+ "windows-sys 0.59.0",
+ "xcap",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3692,23 +3709,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "snip"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "arboard",
- "device_query",
- "eframe",
- "global-hotkey",
- "image 0.25.10",
- "rfd",
- "tray-icon",
- "windows-sys 0.59.0",
- "xcap",
 ]
 
 [[package]]
