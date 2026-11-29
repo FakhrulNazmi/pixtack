@@ -1804,6 +1804,13 @@ fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
 
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame(ctx);
+    }
+}
+
+impl Editor {
+    /// One frame of the editor (separate from `update` so tests can drive it).
+    fn frame(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         let dragging = !matches!(self.drag, Drag::None);
         if self.texture.is_none()
@@ -2287,18 +2294,21 @@ impl eframe::App for Editor {
                             let (old_color, old_width) = (self.color, self.width);
                             if self.tool == Tool::Eraser {
                                 // The eraser has no color; choose how it erases instead.
-                                if ui
-                                    .selectable_label(!self.eraser_area, "Brush")
-                                    .on_hover_text("Erase along the mouse, like a pen")
+                                // Framed buttons (the active one highlighted), so
+                                // they're clearly clickable.
+                                let mode = |ui: &mut egui::Ui, on: bool, text: &str, tip: &str| {
+                                    ui.add(
+                                        egui::Button::new(egui::RichText::new(text).size(14.0))
+                                            .selected(on)
+                                            .min_size(vec2(56.0, ICON_BTN - 6.0)),
+                                    )
+                                    .on_hover_text(tip)
                                     .clicked()
-                                {
+                                };
+                                if mode(ui, !self.eraser_area, "Brush", "Erase along the mouse, like a pen") {
                                     self.eraser_area = false;
                                 }
-                                if ui
-                                    .selectable_label(self.eraser_area, "Area")
-                                    .on_hover_text("Drag a rectangle: erase everything inside")
-                                    .clicked()
-                                {
+                                if mode(ui, self.eraser_area, "Area", "Drag a rectangle: erase everything inside") {
                                     self.eraser_area = true;
                                 }
                             } else {
@@ -2762,6 +2772,87 @@ mod tests {
         assert_eq!(pixel(&out, 100, 50), [255, 255, 255, 255]);
         assert_eq!(pixel(&out, 40, 50), [255, 0, 0, 255]);
         assert_eq!(pixel(&out, 130, 50), [255, 0, 0, 255]);
+    }
+
+    /// Run one editor frame with these input events.
+    fn drive(ed: &mut Editor, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| ed.frame(ctx));
+    }
+
+    /// Press at `from`, move to `to` in steps, release: a real mouse drag.
+    fn mouse_drag(ed: &mut Editor, ctx: &egui::Context, from: Pos2, to: Pos2) {
+        use egui::{Event, PointerButton};
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        drive(ed, ctx, vec![Event::PointerMoved(from)]);
+        drive(ed, ctx, vec![button(from, true)]);
+        for k in 1..=10 {
+            drive(ed, ctx, vec![Event::PointerMoved(from.lerp(to, k as f32 / 10.0))]);
+        }
+        drive(ed, ctx, vec![button(to, false)]);
+        drive(ed, ctx, vec![]);
+    }
+
+    /// Clicking the toolbar's Area button switches the eraser to Area mode
+    /// (found by clicking along the bar under the selection).
+    #[test]
+    fn area_button_switches_the_eraser_mode() {
+        use egui::{Event, PointerButton};
+        let ctx = ctx();
+        let mut ed = editor();
+        drive(&mut ed, &ctx, vec![]);
+        ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(400.0, 300.0)));
+        ed.editing = true;
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut hits = Vec::new();
+        for y in (304..350).step_by(6) {
+            for x in (0..800).step_by(6) {
+                ed.tool = Tool::Eraser;
+                ed.eraser_area = false;
+                let p = pos2(x as f32, y as f32);
+                drive(&mut ed, &ctx, vec![Event::PointerMoved(p)]);
+                drive(&mut ed, &ctx, vec![click(p, true)]);
+                drive(&mut ed, &ctx, vec![click(p, false)]);
+                if ed.eraser_area { hits.push((x, y)); }
+                drive(&mut ed, &ctx, vec![Event::PointerGone]);
+            }
+        }
+        assert!(!hits.is_empty(), "no click on the toolbar turned on Area mode");
+    }
+
+    #[test]
+    fn area_eraser_works_with_a_real_mouse_drag() {
+        let ctx = ctx();
+        let mut ed = editor();
+        drive(&mut ed, &ctx, vec![]); // first frame: texture, layout
+        // On an 800×600 screen, away from the toolbars (which sit under it).
+        ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(400.0, 300.0)));
+        ed.editing = true;
+        ed.push_mark(line(pos2(120.0, 200.0), pos2(380.0, 200.0)));
+        ed.tool = Tool::Eraser;
+        ed.eraser_area = true;
+        mouse_drag(&mut ed, &ctx, pos2(150.0, 150.0), pos2(250.0, 250.0));
+        let kinds: Vec<&str> = ed.marks.iter().map(|m| match m {
+            Mark::EraseArea { .. } => "area",
+            Mark::Erase { .. } => "brush",
+            Mark::Line { .. } => "line",
+            _ => "other",
+        }).collect();
+        assert_eq!(kinds, ["line", "area"], "selection now {:?}", ed.selection);
     }
 
     #[test]
