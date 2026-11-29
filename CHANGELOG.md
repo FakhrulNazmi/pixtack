@@ -9,7 +9,8 @@ becomes that release's notes.
 - The color button opens a palette: 10 common colors (red, orange, yellow, green,
   blue, purple, pink, black, grey, white) in one click, your last 3 custom colors,
   and Custom… for the full picker. Esc or a click outside closes it.
-- **Ellipse** tool, next to Rectangle.
+- **Ellipse**: the Rectangle button is now a Shape button with rectangle and ellipse
+  in a small bar under it.
 - Hold **Shift** while drawing for a perfect square or circle, or a line/arrow snapped to 45°.
 - **Text styles** in a small bar under the Text button: plain, outlined, or on a box,
   so text stays readable on busy screenshots.

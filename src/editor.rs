@@ -23,8 +23,7 @@ const TALL_SIDE: f32 = 70.0;
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
     Select, // drag inside the region to move it
-    Rect,
-    Ellipse,
+    Rect,   // rectangle or ellipse (`Editor::ellipse`)
     Line,
     Arrow,
     Pen,
@@ -36,10 +35,9 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 11] = [
+    const ALL: [Tool; 10] = [
         Tool::Select,
         Tool::Rect,
-        Tool::Ellipse,
         Tool::Line,
         Tool::Arrow,
         Tool::Pen,
@@ -55,7 +53,6 @@ impl Tool {
         match self {
             Tool::Select => "Move",
             Tool::Rect => "Rect",
-            Tool::Ellipse => "Ellipse",
             Tool::Line => "Line",
             Tool::Arrow => "Arrow",
             Tool::Pen => "Pen",
@@ -797,6 +794,8 @@ struct Editor {
     tall: Option<f32>,
     /// Eraser mode: drag a rectangle (true) or a round brush (false).
     eraser_area: bool,
+    /// The Shape tool draws ellipses (true) or rectangles (false).
+    ellipse: bool,
     /// The style new text gets (and the picked text, when changed).
     text_style: TextStyle,
     /// Shift is held: draw squares, circles and 45° lines.
@@ -865,6 +864,7 @@ impl Editor {
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
             eraser_area: false,
+            ellipse: false,
             text_style: TextStyle::Plain,
             shift_down: false,
             palette_open: false,
@@ -889,6 +889,7 @@ impl Editor {
         self.color = Color32::from_rgba_unmultiplied(r, g, b, a);
         self.width = st.width;
         self.eraser_area = st.eraser_area;
+        self.ellipse = st.ellipse;
         self.text_style = TextStyle::from_name(&st.text_style).unwrap_or(TextStyle::Plain);
         self.recent_colors = st
             .recent_colors
@@ -904,6 +905,7 @@ impl Editor {
             color: self.color.to_srgba_unmultiplied(),
             width: self.width,
             eraser_area: self.eraser_area,
+            ellipse: self.ellipse,
             text_style: self.text_style.name().to_owned(),
             recent_colors: self.recent_colors.iter().map(|c| c.to_srgba_unmultiplied()).collect(),
         }
@@ -981,6 +983,18 @@ impl Editor {
         }
         if close {
             self.close_palette();
+        }
+    }
+
+    /// Draw ellipses or rectangles from now on; also turns the picked shape (one undo step).
+    fn set_shape(&mut self, ellipse: bool) {
+        self.ellipse = ellipse;
+        let Some(i) = self.picked else { return };
+        if matches!(self.marks.get(i), Some(Mark::Rect { ellipse: e, .. }) if *e != ellipse) {
+            self.snapshot();
+            if let Some(Mark::Rect { ellipse: e, .. }) = self.marks.get_mut(i) {
+                *e = ellipse;
+            }
         }
     }
 
@@ -1740,12 +1754,12 @@ impl Editor {
         let (color, width) = (self.color, self.width);
         Some(match self.tool {
             Tool::Select | Tool::Text => return None,
-            Tool::Rect | Tool::Ellipse => Mark::Rect {
+            Tool::Rect => Mark::Rect {
                 a: p,
                 b: p,
                 color,
                 width,
-                ellipse: self.tool == Tool::Ellipse,
+                ellipse: self.ellipse,
             },
             Tool::Line | Tool::Arrow => Mark::Line {
                 a: p,
@@ -2915,6 +2929,7 @@ impl Editor {
             let mut eraser_btn: Option<Rect> = None;
             let mut color_btn: Option<Rect> = None;
             let mut text_btn: Option<Rect> = None;
+            let mut shape_btn: Option<Rect> = None;
             let bar = egui::Area::new(egui::Id::new("pixtack-toolbar"))
                 .order(egui::Order::Foreground)
                 .pivot(pivot)
@@ -2925,8 +2940,12 @@ impl Editor {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             for (t, icon, tip) in [
                                 (Tool::Select, Icon::Move, "Move: drag the region"),
-                                (Tool::Rect, Icon::Rect, "Rectangle (Shift: square)"),
-                                (Tool::Ellipse, Icon::Ellipse, "Ellipse (Shift: circle)"),
+                                (
+                                    Tool::Rect,
+                                    if self.ellipse { Icon::Ellipse } else { Icon::Rect },
+                                    "Shape: rectangle or ellipse (the options under this button; \
+                                     Shift: square or circle)",
+                                ),
                                 (Tool::Line, Icon::Line, "Line: drag the middle dot to bend (Shift: straight)"),
                                 (Tool::Arrow, Icon::Arrow, "Arrow: drag the middle dot to bend (Shift: straight)"),
                                 (Tool::Pen, Icon::Pen, "Pen"),
@@ -2947,6 +2966,9 @@ impl Editor {
                                 }
                                 if t == Tool::Text {
                                     text_btn = Some(resp.rect);
+                                }
+                                if t == Tool::Rect {
+                                    shape_btn = Some(resp.rect);
                                 }
                                 if resp.clicked() {
                                     self.commit_text();
@@ -3012,6 +3034,37 @@ impl Editor {
                                 let area_tip = "Area: drag a rectangle, everything inside is erased";
                                 if icon_toggle(ui, Icon::EraseArea, area_tip, area).clicked() {
                                     self.eraser_area = true;
+                                }
+                            });
+                        });
+                    });
+            }
+
+            // ---- shapes: under the Shape button, with that tool or a shape picked ----
+            let picked_shape = self
+                .picked
+                .is_some_and(|i| matches!(self.marks.get(i), Some(Mark::Rect { .. })));
+            if let (true, Some(btn)) = (self.tool == Tool::Rect || picked_shape, shape_btn) {
+                let bar = bar.response.rect;
+                let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
+                    (Align2::CENTER_TOP, pos2(btn.center().x, bar.max.y + 4.0))
+                } else {
+                    (Align2::CENTER_BOTTOM, pos2(btn.center().x, bar.min.y - 4.0))
+                };
+                egui::Area::new(egui::Id::new("pixtack-shape-options"))
+                    .order(egui::Order::Foreground)
+                    .pivot(pivot)
+                    .fixed_pos(at)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let e = self.ellipse;
+                                if icon_toggle(ui, Icon::Rect, "Rectangle (Shift: square)", !e).clicked() {
+                                    self.set_shape(false);
+                                }
+                                if icon_toggle(ui, Icon::Ellipse, "Ellipse (Shift: circle)", e).clicked() {
+                                    self.set_shape(true);
                                 }
                             });
                         });
@@ -3708,7 +3761,8 @@ mod tests {
     fn shift_drag_draws_a_circle() {
         let ctx = ctx();
         let mut ed = editing_editor(&ctx);
-        ed.tool = Tool::Ellipse;
+        ed.tool = Tool::Rect;
+        ed.ellipse = true;
         let sel = ed.selection.unwrap();
         ed.current = ed.new_mark(pos2(150.0, 150.0));
         ed.drag = Drag::Draw;
@@ -3767,6 +3821,24 @@ mod tests {
         assert_eq!(beside_outline, [255, 255, 255, 255], "outline hugs the letters");
         assert!(boxed > outline, "box fills behind the text");
         assert_eq!(in_padding, [0, 0, 0, 255], "the box reaches into the padding");
+    }
+
+    #[test]
+    fn shape_switch_turns_the_picked_rectangle_into_an_ellipse_with_undo() {
+        let mut ed = editor();
+        ed.push_mark(Mark::Rect {
+            a: pos2(10.0, 10.0),
+            b: pos2(60.0, 40.0),
+            color: Color32::RED,
+            width: 3.0,
+            ellipse: false,
+        });
+        ed.picked = Some(0);
+        ed.set_shape(true);
+        assert!(matches!(ed.marks[0], Mark::Rect { ellipse: true, .. }));
+        assert!(ed.ellipse, "new shapes are ellipses too");
+        ed.undo();
+        assert!(matches!(ed.marks[0], Mark::Rect { ellipse: false, .. }));
     }
 
     #[test]

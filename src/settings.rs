@@ -129,6 +129,8 @@ pub struct State {
     pub color: [u8; 4],
     pub width: f32,
     pub eraser_area: bool,
+    /// The Shape tool draws ellipses.
+    pub ellipse: bool,
     /// "Plain", "Outline" or "Box".
     pub text_style: String,
     /// Custom colours picked lately, newest first.
@@ -141,10 +143,11 @@ impl State {
         format!(
             "# What the Pixtack editor remembers between captures.\n\
              tool = {}\ncolor = \"#{r:02X}{g:02X}{b:02X}{a:02X}\"\nwidth = {}\neraser_area = {}\n\
-             text_style = {}\nrecent_colors = \"{}\"\n",
+             ellipse = {}\ntext_style = {}\nrecent_colors = \"{}\"\n",
             Value::Str(self.tool.clone()).to_text(),
             self.width,
             self.eraser_area,
+            self.ellipse,
             Value::Str(self.text_style.clone()).to_text(),
             self.recent_colors.iter().map(|&c| hex_color(c)).collect::<Vec<_>>().join(",")
         )
@@ -158,6 +161,7 @@ impl State {
             color: parse_hex_color(map.get("color")?.str()?)?,
             width: map.get("width")?.float()?.clamp(1.0, 12.0) as f32,
             eraser_area: map.get("eraser_area").and_then(Value::bool).unwrap_or(false),
+            ellipse: map.get("ellipse").and_then(Value::bool).unwrap_or(false),
             text_style: map.get("text_style").and_then(Value::str).unwrap_or("Plain").to_owned(),
             // Older files have none; bad entries are skipped.
             recent_colors: map
@@ -588,6 +592,7 @@ mod tests {
             color: [255, 40, 40, 255],
             width: 4.5,
             eraser_area: true,
+            ellipse: true,
             text_style: "Box".into(),
             recent_colors: vec![[1, 2, 3, 255], [200, 100, 50, 255]],
         };
