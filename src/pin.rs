@@ -59,6 +59,7 @@ fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
         .with_icon(crate::icon::window_icon())
         .with_decorations(false)
         .with_resizable(false)
+        .with_taskbar(false) // no taskbar button
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_inner_size([shot.width as f32, shot.height as f32]);
     // A pin appears exactly where it was captured.

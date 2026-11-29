@@ -269,6 +269,7 @@ pub fn run(args: &[String]) -> Result<()> {
             .with_icon(crate::icon::window_icon())
             .with_decorations(false)
             .with_resizable(false)
+            .with_taskbar(false) // no taskbar button
             .with_window_level(egui::WindowLevel::AlwaysOnTop)
             .with_inner_size(PANEL)
             .with_position(job.panel_pos()),

@@ -237,6 +237,47 @@ fn tex_options() -> TextureOptions {
     }
 }
 
+/// Pixel bounds (x0, y0, x1, y1) covering both, either may be missing.
+fn union_px(
+    a: Option<(u32, u32, u32, u32)>,
+    b: Option<(u32, u32, u32, u32)>,
+) -> Option<(u32, u32, u32, u32)> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Pixel bounds of an eraser stroke (a little generous), clamped to the image.
+fn stroke_bounds(pts: &[[f32; 2]], width: f32, w: u32, h: u32) -> (u32, u32, u32, u32) {
+    let r = (width / 2.0).max(0.5) + 1.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in pts {
+        (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+    }
+    if pts.is_empty() {
+        return (0, 0, 0, 0);
+    }
+    let clamp = |v: f32, lim: u32| (v.max(0.0) as u32).min(lim);
+    (
+        clamp((x0 - r).floor(), w),
+        clamp((y0 - r).floor(), h),
+        clamp((x1 + r).ceil() + 1.0, w),
+        clamp((y1 + r).ceil() + 1.0, h),
+    )
+}
+
+/// The pixels in [x0, x1) × [y0, y1) as an image, for a partial texture upload.
+fn region(shot: &Shot, x0: u32, y0: u32, x1: u32, y1: u32) -> egui::ColorImage {
+    let (w, row) = (shot.width as usize, (x1 - x0) as usize * 4);
+    let mut rgba = Vec::with_capacity(row * (y1 - y0) as usize);
+    for y in y0 as usize..y1 as usize {
+        let from = (y * w + x0 as usize) * 4;
+        rgba.extend_from_slice(&shot.rgba[from..from + row]);
+    }
+    egui::ColorImage::from_rgba_unmultiplied([(x1 - x0) as usize, (y1 - y0) as usize], &rgba)
+}
+
 /// Where the mouse is, in the same desktop coordinates xcap uses.
 fn cursor_position() -> Option<(i32, i32)> {
     // device_query can panic without a display server; never let that stop a capture.
@@ -605,7 +646,10 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
 
 struct Editor {
     original: Shot, // untouched capture
-    shot: Shot,     // capture with mosaic/blur applied
+    /// The capture with mosaic/blur applied; only exists while there are some.
+    effected: Option<Shot>,
+    /// Pixels the current mosaic/blur may have changed (x0, y0, x1, y1).
+    effects_px: Option<(u32, u32, u32, u32)>,
     texture: Option<TextureHandle>,
     effects_dirty: bool,
     effects_built_at: f64, // when mosaic/blur were last re-applied (throttles live drags)
@@ -674,8 +718,9 @@ impl Editor {
         outcome: Outcome,
     ) -> Self {
         Self {
-            original: shot.clone(),
-            shot,
+            original: shot,
+            effected: None,
+            effects_px: None,
             texture: None,
             effects_dirty: false,
             effects_built_at: f64::NEG_INFINITY,
@@ -788,7 +833,7 @@ impl Editor {
     /// if the image is wider than the screen (leaving room for the icon column).
     fn tall_scale(&self, ctx: &egui::Context) -> f32 {
         let room = (ctx.screen_rect().width() - 2.0 * TALL_SIDE).max(100.0);
-        ctx.pixels_per_point().max(self.shot.width as f32 / room)
+        ctx.pixels_per_point().max(self.shot().width as f32 / room)
     }
 
     fn text_size(&self) -> f32 {
@@ -1030,15 +1075,15 @@ impl Editor {
     fn pixel_at(&self, p: Pos2) -> (u32, u32) {
         let x = ((p.x - self.origin.x) * self.scale).floor().max(0.0) as u32;
         let y = ((p.y - self.origin.y) * self.scale).floor().max(0.0) as u32;
-        (x.min(self.shot.width - 1), y.min(self.shot.height - 1))
+        (x.min(self.shot().width - 1), y.min(self.shot().height - 1))
     }
 
     fn color_text(&self, x: u32, y: u32) -> String {
-        let i = ((y * self.shot.width + x) * 4) as usize;
+        let i = ((y * self.shot().width + x) * 4) as usize;
         let [r, g, b] = [
-            self.shot.rgba[i],
-            self.shot.rgba[i + 1],
-            self.shot.rgba[i + 2],
+            self.shot().rgba[i],
+            self.shot().rgba[i + 1],
+            self.shot().rgba[i + 2],
         ];
         if self.color_hex {
             format!("#{r:02X}{g:02X}{b:02X}")
@@ -1056,7 +1101,7 @@ impl Editor {
         let screen = ctx.screen_rect();
 
         let (px, py) = self.pixel_at(hover);
-        let (w, h) = (self.shot.width as f32, self.shot.height as f32);
+        let (w, h) = (self.shot().width as f32, self.shot().height as f32);
         let half = (N / 2) as f32;
         let uv = Rect::from_min_max(
             pos2((px as f32 - half) / w, (py as f32 - half) / h),
@@ -1104,11 +1149,11 @@ impl Editor {
         );
         p.rect_stroke(mag, 0.0, Stroke::new(1.0_f32, ACCENT));
 
-        let i = ((py * self.shot.width + px) * 4) as usize;
+        let i = ((py * self.shot().width + px) * 4) as usize;
         let swatch = Color32::from_rgb(
-            self.shot.rgba[i],
-            self.shot.rgba[i + 1],
-            self.shot.rgba[i + 2],
+            self.shot().rgba[i],
+            self.shot().rgba[i + 1],
+            self.shot().rgba[i + 2],
         );
         let font = FontId::proportional(12.0);
         let line = |n: f32| pos2(info.min.x + 6.0, info.min.y + 4.0 + n * 16.0);
@@ -1349,7 +1394,7 @@ impl Editor {
     fn px_rect(&self, r: Rect) -> (u32, u32, u32, u32) {
         let (s, o) = (self.scale, self.origin);
         let px = |v: f32, lim: u32| (v.round().max(0.0) as u32).min(lim);
-        let (w, h) = (self.shot.width, self.shot.height);
+        let (w, h) = (self.shot().width, self.shot().height);
         (
             px((r.min.x - o.x) * s, w),
             px((r.min.y - o.y) * s, h),
@@ -1358,7 +1403,12 @@ impl Editor {
         )
     }
 
-    /// Re-apply every mosaic/blur to a fresh copy of the capture and re-upload it.
+    /// What the editor shows: the capture with mosaic/blur applied.
+    fn shot(&self) -> &Shot {
+        self.effected.as_ref().unwrap_or(&self.original)
+    }
+
+    /// Re-apply every mosaic/blur and upload the pixels that changed.
     fn rebuild_effects(&mut self, ctx: &egui::Context) {
         // In drawing order, so an eraser stroke wipes the mosaic/blur drawn
         // before it (back to the original pixels) but not the ones after it.
@@ -1388,40 +1438,68 @@ impl Editor {
             })
             .collect();
 
-        self.shot = self.original.clone();
+        // Only pixels the jobs touch now, or touched last time, can change.
+        let (w, h) = (self.original.width, self.original.height);
+        let mut now = None;
         let mut any_effect = false;
-        for job in jobs {
-            match job {
-                Job::Effect((x0, y0, x1, y1), kind, strength) => {
+        for job in &jobs {
+            let r = match job {
+                Job::Effect(r, ..) => {
                     any_effect = true;
-                    let amount = (strength * self.scale).round().max(1.0);
-                    match kind {
-                        Effect::Mosaic => {
-                            raster::pixelate(&mut self.shot, x0, y0, x1, y1, amount as u32)
-                        }
-                        Effect::Blur => {
-                            raster::blur(&mut self.shot, x0, y0, x1, y1, amount as usize)
+                    *r
+                }
+                Job::Area(r) => *r,
+                Job::Brush(pts, bw) => stroke_bounds(pts, *bw, w, h),
+            };
+            now = union_px(now, Some(r));
+        }
+        let dirty = union_px(now, self.effects_px.take());
+        self.effects_px = if any_effect { now } else { None };
+
+        if !any_effect {
+            self.effected = None; // no second copy while it would equal the original
+        } else {
+            let original = &self.original;
+            let shot = self.effected.get_or_insert_with(|| original.clone());
+            if let Some((x0, y0, x1, y1)) = dirty {
+                raster::restore_rect(shot, original, x0, y0, x1, y1);
+            }
+            let mut applied = false;
+            for job in jobs {
+                match job {
+                    Job::Effect((x0, y0, x1, y1), kind, strength) => {
+                        applied = true;
+                        let amount = (strength * s).round().max(1.0);
+                        match kind {
+                            Effect::Mosaic => raster::pixelate(shot, x0, y0, x1, y1, amount as u32),
+                            Effect::Blur => raster::blur(shot, x0, y0, x1, y1, amount as usize),
                         }
                     }
+                    // Nothing to wipe until some mosaic/blur exists.
+                    Job::Brush(pts, bw) if applied => {
+                        raster::restore_polyline(shot, original, &pts, bw)
+                    }
+                    Job::Area((x0, y0, x1, y1)) if applied => {
+                        raster::restore_rect(shot, original, x0, y0, x1, y1)
+                    }
+                    _ => {}
                 }
-                // Nothing to wipe until some mosaic/blur exists.
-                Job::Brush(pts, w) if any_effect => {
-                    raster::restore_polyline(&mut self.shot, &self.original, &pts, w)
-                }
-                Job::Area((x0, y0, x1, y1)) if any_effect => {
-                    raster::restore_rect(&mut self.shot, &self.original, x0, y0, x1, y1)
-                }
-                _ => {}
             }
         }
 
-        let img = egui::ColorImage::from_rgba_unmultiplied(
-            [self.shot.width as usize, self.shot.height as usize],
-            &self.shot.rgba,
-        );
-        match self.texture.as_mut() {
-            Some(t) => t.set(img, tex_options()),
-            None => self.texture = Some(ctx.load_texture("screenshot", img, tex_options())),
+        let shot = self.effected.as_ref().unwrap_or(&self.original);
+        match (self.texture.as_mut(), dirty) {
+            (None, _) => {
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [shot.width as usize, shot.height as usize],
+                    &shot.rgba,
+                );
+                self.texture = Some(ctx.load_texture("screenshot", img, tex_options()));
+            }
+            (Some(t), Some((x0, y0, x1, y1))) if x1 > x0 && y1 > y0 => {
+                t.set_partial([x0 as usize, y0 as usize], region(shot, x0, y0, x1, y1), tex_options())
+            }
+            _ => {}
         }
         self.effects_dirty = false;
     }
@@ -1659,13 +1737,13 @@ impl Editor {
         let (s, o) = (self.scale, self.origin);
         let (x0, y0, x1, y1) = self.px_rect(sel);
         let (w, h) = ((x1 - x0).max(1), (y1 - y0).max(1));
-        let (x0, y0) = (x0.min(self.shot.width - w), y0.min(self.shot.height - h));
+        let (x0, y0) = (x0.min(self.shot().width - w), y0.min(self.shot().height - h));
 
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         let row = (w * 4) as usize;
         for y in 0..h as usize {
-            let src = ((y0 as usize + y) * self.shot.width as usize + x0 as usize) * 4;
-            rgba[y * row..(y + 1) * row].copy_from_slice(&self.shot.rgba[src..src + row]);
+            let src = ((y0 as usize + y) * self.shot().width as usize + x0 as usize) * 4;
+            rgba[y * row..(y + 1) * row].copy_from_slice(&self.shot().rgba[src..src + row]);
         }
         let mut out = Shot {
             width: w,
@@ -2224,7 +2302,7 @@ impl Editor {
         if let (Some(offset), false) = (self.tall, ctrl) {
             if scroll != 0.0 {
                 let view_h = ctx.screen_rect().height() - TALL_TOP - TALL_BOTTOM;
-                let img_h = self.shot.height as f32 / self.tall_scale(ctx);
+                let img_h = self.shot().height as f32 / self.tall_scale(ctx);
                 let max = (img_h - view_h).max(0.0);
                 let new = (offset - scroll).clamp(0.0, max);
                 self.pan(vec2(0.0, offset - new));
@@ -2259,13 +2337,13 @@ impl Editor {
                         // Real size (or narrower to fit), centred, scrolled by `offset`.
                         painter.rect_filled(resp.rect, 0.0, Color32::from_gray(38));
                         let s = self.tall_scale(ctx);
-                        let size = vec2(self.shot.width as f32, self.shot.height as f32) / s;
+                        let size = vec2(self.shot().width as f32, self.shot().height as f32) / s;
                         let x = resp.rect.center().x - size.x / 2.0;
                         Rect::from_min_size(pos2(x, resp.rect.min.y + TALL_TOP - offset), size)
                     }
                 };
                 self.origin = full.min;
-                self.scale = self.shot.width as f32 / full.width().max(1.0);
+                self.scale = self.shot().width as f32 / full.width().max(1.0);
                 if let Some([x0, y0, x1, y1]) = self.preset.take() {
                     let to_pt = |x: f32, y: f32| full.min + vec2(x, y) / self.scale;
                     self.selection = Some(Rect::from_min_max(to_pt(x0, y0), to_pt(x1, y1)));
@@ -3030,6 +3108,45 @@ mod tests {
         shot.rgba[i..i + 4].try_into().unwrap()
     }
 
+    /// Rebuilding only the changed pixels gives the same image as a full rebuild,
+    /// and the second copy goes away when the last effect does.
+    #[test]
+    fn partial_rebuild_matches_full_rebuild() {
+        let ctx = ctx();
+        let mut ed = checker_editor();
+        ed.rebuild_effects(&ctx);
+        assert!(ed.effected.is_none(), "no copy without effects");
+
+        let check = |ed: &mut Editor, what: &str| {
+            ed.rebuild_effects(&ctx);
+            let partial = ed.shot().rgba.clone();
+            let (effected, px) = (ed.effected.take(), ed.effects_px.take());
+            ed.rebuild_effects(&ctx); // from scratch
+            assert!(ed.shot().rgba == partial, "{what}: partial rebuild differs");
+            (ed.effected, ed.effects_px) = (effected, px);
+        };
+        let effect = |kind, a: Pos2, b: Pos2| Mark::Effect { a, b, kind, strength: 6.0 };
+        ed.push_mark(effect(Effect::Mosaic, pos2(10.0, 10.0), pos2(90.0, 60.0)));
+        check(&mut ed, "mosaic");
+        ed.push_mark(effect(Effect::Blur, pos2(60.0, 30.0), pos2(150.0, 90.0)));
+        check(&mut ed, "overlapping blur");
+        if let Some(Mark::Effect { a, b, .. }) = ed.marks.first_mut() {
+            (*a, *b) = (pos2(120.0, 5.0), pos2(195.0, 50.0)); // moved
+        }
+        check(&mut ed, "moved mosaic");
+        ed.push_mark(Mark::Erase { points: vec![pos2(100.0, 0.0), pos2(130.0, 99.0)], width: 12.0 });
+        check(&mut ed, "eraser stroke");
+        ed.push_mark(Mark::EraseArea { a: pos2(0.0, 0.0), b: pos2(70.0, 40.0) });
+        check(&mut ed, "eraser area");
+        for n in 0..4 {
+            ed.undo();
+            check(&mut ed, &format!("undo {n}"));
+        }
+        assert!(ed.marks.is_empty());
+        assert!(ed.effected.is_none(), "the copy is freed with the last effect");
+        assert!(ed.shot().rgba == ed.original.rgba);
+    }
+
     #[test]
     fn erasing_mosaic_restores_only_that_part() {
         let ctx = ctx();
@@ -3043,7 +3160,7 @@ mod tests {
         ed.push_mark(mosaic(pos2(20.0, 40.0), pos2(50.0, 70.0)));
         ed.rebuild_effects(&ctx);
 
-        let (orig, shot) = (&ed.original, &ed.shot);
+        let (orig, shot) = (&ed.original, ed.shot());
         let same = |x0: u32, x1: u32, y0: u32, y1: u32| {
             (y0..y1).all(|y| (x0..x1).all(|x| pixel(shot, x, y) == pixel(orig, x, y)))
         };
@@ -3059,7 +3176,7 @@ mod tests {
         ed.undo();
         ed.undo();
         ed.rebuild_effects(&ctx);
-        assert!(!(0..60).all(|x| pixel(&ed.shot, x, 10) == pixel(&ed.original, x, 10)));
+        assert!(!(0..60).all(|x| pixel(ed.shot(), x, 10) == pixel(&ed.original, x, 10)));
     }
 
     #[test]
