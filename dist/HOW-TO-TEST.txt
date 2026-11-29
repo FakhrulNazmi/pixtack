@@ -40,6 +40,12 @@ LONG PAGES (SCROLLING CAPTURE)
   scroll back up a little.
 - Press Copy, Save or Pin on the small panel.
 
+SETTINGS
+--------
+Right-click the blue tray icon -> Settings... to change the hotkeys
+(F1 / F3), a save folder ("save without asking"), PNG or JPG, and
+"Start Pixtack when Windows starts".
+
 QUIT
 ----
 Right-click the blue tray icon -> Quit.

@@ -20,5 +20,7 @@ The first release.
   image. Handles sticky headers, sidebars and cookie bars.
 - **Copy text (OCR)** from a selection or a pin (Ctrl+T), offline, using Windows'
   built-in OCR.
-- A tray icon with Capture, Pin clipboard, Restart and Quit.
-- One small exe (about 5.7 MB), nothing to install. Windows 10 and 11.
+- **Settings** (tray menu): change the hotkeys, a save folder with "save without
+  asking", PNG or JPG, start with Windows, and remember the last tool, color and size.
+- A tray icon with Capture, Pin clipboard, Settings, Restart and Quit.
+- One small exe (about 5.9 MB), nothing to install. Windows 10 and 11.

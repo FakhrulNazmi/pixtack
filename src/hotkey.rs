@@ -1,14 +1,13 @@
-//! `pixtack daemon`: sit in the background and open the editor on F1.
-//! Each capture runs as its own process, which keeps the daemon tiny and
-//! sidesteps "only one event loop per process" limits.
-//! On Windows it also shows a tray icon: Capture, Pin clipboard, Restart, Quit.
+//! `pixtack daemon`: sit in the background and open the editor on the capture
+//! hotkey (F1 by default). Each capture runs as its own process, which keeps the
+//! daemon tiny and sidesteps "only one event loop per process" limits.
+//! On Windows it also shows a tray icon: Capture, Pin clipboard, Settings…,
+//! Restart, Quit. Hotkeys come from the settings and are reloaded when they change.
 
+use crate::settings::Settings;
 use anyhow::Result;
 #[cfg(not(target_os = "macos"))]
-use global_hotkey::{
-    hotkey::{Code, HotKey},
-    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
-};
+use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 #[cfg(not(target_os = "macos"))]
 use std::process::{Child, Command};
 
@@ -21,11 +20,12 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-/// Starts editors and pins as separate processes.
+/// Starts editors, pins and the Settings window as separate processes.
 #[cfg(not(target_os = "macos"))]
 struct Launcher {
     exe: std::path::PathBuf,
     running: Option<Child>,
+    settings_window: Option<Child>,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -49,9 +49,10 @@ impl Launcher {
     }
 
     fn pin_clipboard(&mut self) {
-        // In the editor, F3 pins the current selection; the editor sees the
-        // key itself, so don't also pin the clipboard.
+        // In the editor, the pin hotkey pins the current selection: the hotkey
+        // never reaches the editor's window, so tell the editor directly.
         if self.editor_open() {
+            crate::editor::request_pin();
             return;
         }
         // Each pin is its own window, so several can be open at once.
@@ -59,45 +60,89 @@ impl Launcher {
             eprintln!("could not pin clipboard: {e}");
         }
     }
+
+    #[cfg(windows)]
+    fn settings_open(&mut self) -> bool {
+        self.settings_window
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
 }
 
-/// Register a hotkey, retrying briefly: after a restart the old daemon may
-/// still be letting go of it.
+/// The hotkeys currently registered.
 #[cfg(not(target_os = "macos"))]
-fn register(manager: &GlobalHotKeyManager, key: HotKey) -> Result<()> {
-    let mut tries = 0;
-    loop {
-        match manager.register(key) {
-            Ok(()) => return Ok(()),
-            Err(_) if tries < 20 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(100));
+#[derive(Default)]
+struct Registered {
+    capture: Option<HotKey>,
+    pin: Option<HotKey>,
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Registered {
+    /// Register the settings' hotkeys. `retry`: after a restart the old daemon
+    /// may still be letting go of them, so try for a couple of seconds.
+    fn register(manager: &GlobalHotKeyManager, s: &Settings, retry: bool) -> Self {
+        let one = |hk: &crate::settings::Hotkey| {
+            let key = hk.to_global()?;
+            let mut tries = 0;
+            loop {
+                match manager.register(key) {
+                    Ok(()) => return Some(key),
+                    Err(_) if retry && tries < 20 => {
+                        tries += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    Err(e) => {
+                        eprintln!("could not register {hk}: {e}");
+                        return None;
+                    }
+                }
             }
-            Err(e) => return Err(e.into()),
+        };
+        let capture = one(&s.capture_hotkey);
+        // The same key twice can't be registered; capture wins.
+        let pin = if s.pin_hotkey == s.capture_hotkey { None } else { one(&s.pin_hotkey) };
+        Registered { capture, pin }
+    }
+
+    fn unregister(&mut self, manager: &GlobalHotKeyManager) {
+        for key in [self.capture.take(), self.pin.take()].into_iter().flatten() {
+            let _ = manager.unregister(key);
         }
     }
+}
+
+/// When the settings file was last changed (None if there's none).
+#[cfg(windows)]
+fn settings_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::settings::settings_path()).and_then(|m| m.modified()).ok()
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn run() -> Result<()> {
     let manager = GlobalHotKeyManager::new()?;
-    let capture_key = HotKey::new(None, Code::F1);
-    register(&manager, capture_key)?;
-    let pin_key = HotKey::new(None, Code::F3);
-    register(&manager, pin_key)?;
-    println!("Pixtack is running. F1 = capture, F3 = pin clipboard.");
+    #[allow(unused_mut)] // reloaded on Windows
+    let mut settings = Settings::load();
+    let mut keys = Registered::register(&manager, &settings, true);
+    #[cfg(windows)]
+    startup::apply(settings.start_with_windows);
+    println!(
+        "Pixtack is running. {} = capture, {} = pin clipboard.",
+        settings.capture_hotkey, settings.pin_hotkey
+    );
 
     let mut launcher = Launcher {
         exe: std::env::current_exe()?,
         running: None,
+        settings_window: None,
     };
-    let on_hotkey =|launcher: &mut Launcher, ev: GlobalHotKeyEvent| {
+    let on_hotkey = |launcher: &mut Launcher, keys: &Registered, ev: GlobalHotKeyEvent| {
         if ev.state != HotKeyState::Pressed {
             return;
         }
-        if ev.id == capture_key.id() {
+        if keys.capture.is_some_and(|k| k.id() == ev.id) {
             launcher.capture();
-        } else if ev.id == pin_key.id() {
+        } else if keys.pin.is_some_and(|k| k.id() == ev.id) {
             launcher.pin_clipboard();
         }
     };
@@ -105,14 +150,34 @@ pub fn run() -> Result<()> {
 
     #[cfg(windows)]
     {
+        use crate::settings::Hotkey;
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, GetMessageW, PostQuitMessage, TranslateMessage, MSG,
+            DispatchMessageW, GetMessageW, PostQuitMessage, SetTimer, TranslateMessage, MSG,
         };
 
-        let capture_item = MenuItem::new("Capture\tF1", true, None);
-        let pin_item = MenuItem::new("Pin clipboard\tF3", true, None);
+        let mut mtime = settings_mtime();
+        // "Capture\tF1": the text after the tab is shown right-aligned as the key.
+        let label = |name: &str, hk: &Hotkey| {
+            if hk.is_none() { name.to_owned() } else { format!("{name}\t{hk}") }
+        };
+        let tooltip = |s: &Settings| {
+            let parts: Vec<String> = [(&s.capture_hotkey, "capture"), (&s.pin_hotkey, "pin clipboard")]
+                .into_iter()
+                .filter(|(hk, _)| !hk.is_none())
+                .map(|(hk, name)| format!("{hk} {name}"))
+                .collect();
+            if parts.is_empty() {
+                "Pixtack".to_owned()
+            } else {
+                format!("Pixtack: {}", parts.join(", "))
+            }
+        };
+
+        let capture_item = MenuItem::new(label("Capture", &settings.capture_hotkey), true, None);
+        let pin_item = MenuItem::new(label("Pin clipboard", &settings.pin_hotkey), true, None);
+        let settings_item = MenuItem::new("Settings…", true, None);
         let restart_item = MenuItem::new("Restart", true, None);
         let quit_item = MenuItem::new("Quit", true, None);
         let menu = Menu::new();
@@ -120,12 +185,13 @@ pub fn run() -> Result<()> {
             &capture_item,
             &pin_item,
             &PredefinedMenuItem::separator(),
+            &settings_item,
             &restart_item,
             &quit_item,
         ])?;
         let tray = TrayIconBuilder::new()
             .with_icon(tray_image()?)
-            .with_tooltip("Pixtack: F1 capture, F3 pin clipboard")
+            .with_tooltip(tooltip(&settings))
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
@@ -133,8 +199,12 @@ pub fn run() -> Result<()> {
         let menu_rx = MenuEvent::receiver();
         let tray_rx = TrayIconEvent::receiver();
         let mut restart = false;
+        // Wake up twice a second to notice the Settings window closing or the
+        // settings file changing.
+        unsafe { SetTimer(std::ptr::null_mut(), 0, 500, None) };
+        let mut paused = false;
 
-        // Hotkeys and the tray both arrive as window messages, so pump them.
+        // Hotkeys, the tray and the timer all arrive as window messages, so pump them.
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
             unsafe {
@@ -142,7 +212,7 @@ pub fn run() -> Result<()> {
                 DispatchMessageW(&msg);
             }
             while let Ok(ev) = rx.try_recv() {
-                on_hotkey(&mut launcher, ev);
+                on_hotkey(&mut launcher, &keys, ev);
             }
             while let Ok(ev) = tray_rx.try_recv() {
                 // Left click on the icon = capture (right click opens the menu).
@@ -160,14 +230,44 @@ pub fn run() -> Result<()> {
                     launcher.capture();
                 } else if ev.id == *pin_item.id() {
                     launcher.pin_clipboard();
+                } else if ev.id == *settings_item.id() {
+                    if launcher.settings_open() {
+                        bring_settings_to_front();
+                    } else {
+                        // Let go of the hotkeys while it's open, so pressing them
+                        // in "Change" reaches the window instead of capturing.
+                        keys.unregister(&manager);
+                        paused = true;
+                        match Command::new(&launcher.exe).arg("settings").spawn() {
+                            Ok(child) => launcher.settings_window = Some(child),
+                            Err(e) => eprintln!("could not open settings: {e}"),
+                        }
+                    }
                 } else if ev.id == *restart_item.id() || ev.id == *quit_item.id() {
                     restart = ev.id == *restart_item.id();
                     unsafe { PostQuitMessage(0) };
                 }
             }
+
+            // Settings window closed, or the file changed: reload and re-register.
+            let window_closed = paused && !launcher.settings_open();
+            if window_closed || (!paused && settings_mtime() != mtime) {
+                paused = false;
+                mtime = settings_mtime();
+                let old = std::mem::replace(&mut settings, Settings::load());
+                keys.unregister(&manager);
+                keys = Registered::register(&manager, &settings, false);
+                capture_item.set_text(label("Capture", &settings.capture_hotkey));
+                pin_item.set_text(label("Pin clipboard", &settings.pin_hotkey));
+                let _ = tray.set_tooltip(Some(tooltip(&settings)));
+                if old.start_with_windows != settings.start_with_windows {
+                    startup::apply(settings.start_with_windows);
+                }
+            }
         }
 
         // Free the icon and hotkeys first so the new daemon can take them.
+        keys.unregister(&manager);
         drop(tray);
         drop(manager);
         if restart {
@@ -180,10 +280,80 @@ pub fn run() -> Result<()> {
     #[cfg(not(windows))]
     {
         while let Ok(ev) = rx.recv() {
-            on_hotkey(&mut launcher, ev);
+            on_hotkey(&mut launcher, &keys, ev);
         }
+        keys.unregister(&manager);
         drop(manager);
         Ok(())
+    }
+}
+
+/// Show the already open Settings window instead of opening a second one.
+#[cfg(windows)]
+fn bring_settings_to_front() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+    let title: Vec<u16> = crate::settings_window::TITLE.encode_utf16().chain([0]).collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+/// "Start Pixtack when Windows starts": a value under the registry's Run key.
+#[cfg(windows)]
+pub mod startup {
+    use windows_sys::Win32::System::Registry::{
+        RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
+    };
+
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const NAME: &str = "Pixtack";
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// What goes in the Run value: the exe, quoted (paths often have spaces).
+    pub fn command(exe: &std::path::Path) -> String {
+        format!("\"{}\" daemon", exe.display())
+    }
+
+    /// Add or remove the Run value. While on, it's rewritten at every start,
+    /// so it follows the exe if the folder was moved.
+    pub fn apply(on: bool) {
+        let (key, name) = (wide(RUN), wide(NAME));
+        unsafe {
+            if on {
+                let Ok(exe) = std::env::current_exe() else { return };
+                let data = wide(&command(&exe));
+                let r = RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    data.as_ptr() as *const _,
+                    (data.len() * 2) as u32,
+                );
+                if r != 0 {
+                    eprintln!("could not turn on start with Windows (error {r})");
+                }
+            } else {
+                // Not there is fine too.
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn run_command_quotes_the_path() {
+        let exe = std::path::Path::new(r"C:\My Apps\pixtack.exe");
+        assert_eq!(command(exe), r#""C:\My Apps\pixtack.exe" daemon"#);
     }
 }
 

@@ -1,5 +1,6 @@
 //! What happens to a finished capture: clipboard, file, or pinned window.
 
+use crate::settings::{Format, Settings};
 use anyhow::Result;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -67,9 +68,12 @@ pub fn copy_in_background(shot: Shot) {
     });
 }
 
+// PNG and JPG are written and read with their own codecs, not image's
+// "any format" helpers: those would link every decoder (+~400 KB).
 pub fn save_png(shot: &Shot, path: &Path) -> Result<()> {
-    image::save_buffer(
-        path,
+    use image::ImageEncoder;
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    image::codecs::png::PngEncoder::new(file).write_image(
         &shot.rgba,
         shot.width,
         shot.height,
@@ -78,23 +82,80 @@ pub fn save_png(shot: &Shot, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ask where to save, then write a PNG. Cancelling the dialog is not an error.
-pub fn save_dialog(shot: &Shot) -> Result<()> {
-    let picked = rfd::FileDialog::new()
-        .add_filter("PNG image", &["png"])
-        .set_file_name(format!("Pixtack_{}.png", timestamp()))
-        .save_file();
-    if let Some(mut path) = picked {
-        if path.extension().is_none() {
-            path.set_extension("png");
+/// Write PNG or JPG, chosen by the path's extension (JPG drops transparency).
+pub fn save_image(shot: &Shot, path: &Path, jpg_quality: u8) -> Result<()> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "jpg" || ext == "jpeg" {
+        let rgb: Vec<u8> = shot.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let (w, h) = (u16::try_from(shot.width)?, u16::try_from(shot.height)?);
+        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        jpeg_encoder::Encoder::new(file, jpg_quality).encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb)?;
+        Ok(())
+    } else {
+        save_png(shot, path)
+    }
+}
+
+/// Save straight into the settings' folder as `Pixtack_<time>.<png|jpg>`
+/// (never overwriting a file). Returns where it went.
+pub fn save_to_folder(shot: &Shot, settings: &Settings) -> Result<PathBuf> {
+    let dir = settings.save_dir();
+    std::fs::create_dir_all(&dir)?;
+    let (stem, ext) = (format!("Pixtack_{}", timestamp()), settings.format.ext());
+    let mut path = dir.join(format!("{stem}.{ext}"));
+    for n in 2.. {
+        if !path.exists() {
+            break;
         }
-        save_png(shot, &path)?;
+        path = dir.join(format!("{stem}_{n}.{ext}"));
+    }
+    save_image(shot, &path, settings.jpg_quality)?;
+    Ok(path)
+}
+
+/// Ask where to save (starting in the settings' folder and format), then write
+/// it. Cancelling the dialog is not an error.
+pub fn save_dialog(shot: &Shot, settings: &Settings) -> Result<()> {
+    let png = ("PNG image", &["png"][..]);
+    let jpg = ("JPG image", &["jpg", "jpeg"][..]);
+    let filters = match settings.format {
+        Format::Png => [png, jpg],
+        Format::Jpg => [jpg, png],
+    };
+    let mut dialog = rfd::FileDialog::new()
+        .set_file_name(format!("Pixtack_{}.{}", timestamp(), settings.format.ext()));
+    for (name, exts) in filters {
+        dialog = dialog.add_filter(name, exts);
+    }
+    let dir = settings.save_dir();
+    if dir.is_dir() {
+        dialog = dialog.set_directory(&dir);
+    }
+    if let Some(mut path) = dialog.save_file() {
+        if path.extension().is_none() {
+            path.set_extension(settings.format.ext());
+        }
+        save_image(shot, &path, settings.jpg_quality)?;
     }
     Ok(())
 }
 
+/// Ctrl+S / Save: straight into the folder, or ask, as the settings say.
+/// If saving into the folder fails, ask instead.
+pub fn save(shot: &Shot, settings: &Settings) -> Result<()> {
+    if settings.save_without_asking {
+        match save_to_folder(shot, settings) {
+            Ok(_) => return Ok(()),
+            Err(e) => eprintln!("could not save into the folder ({e}); asking instead"),
+        }
+    }
+    save_dialog(shot, settings)
+}
+
 pub fn load_png(path: &Path) -> Result<Shot> {
-    let img = image::open(path)?.to_rgba8();
+    let reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let img = image::DynamicImage::from_decoder(image::codecs::png::PngDecoder::new(reader)?)?
+        .to_rgba8();
     Ok(Shot {
         width: img.width(),
         height: img.height(),
@@ -136,4 +197,33 @@ fn temp_png(shot: &Shot) -> Result<PathBuf> {
     ));
     save_png(shot, &path)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_into_the_folder_as_png_or_jpg_without_overwriting() {
+        let dir = std::env::temp_dir().join(format!("pixtack-save-test-{}", std::process::id()));
+        let shot = Shot { width: 4, height: 3, rgba: [200u8, 30, 30, 255].repeat(12) };
+        let mut settings = Settings {
+            save_folder: dir.display().to_string(),
+            save_without_asking: true,
+            ..Default::default()
+        };
+        let a = save_to_folder(&shot, &settings).unwrap();
+        let b = save_to_folder(&shot, &settings).unwrap();
+        assert_ne!(a, b, "a second save in the same second gets its own name");
+        assert_eq!(image::open(&a).unwrap().width(), 4);
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with("Pixtack_"));
+
+        settings.format = Format::Jpg;
+        let j = save_to_folder(&shot, &settings).unwrap();
+        assert_eq!(j.extension().unwrap(), "jpg");
+        assert_eq!(image::ImageFormat::from_path(&j).unwrap(), image::ImageFormat::Jpeg);
+        let px = image::open(&j).unwrap().to_rgb8().get_pixel(1, 1).0;
+        assert!(px[0] > 170 && px[1] < 60, "{px:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

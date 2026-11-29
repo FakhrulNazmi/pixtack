@@ -286,7 +286,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let finished = result.lock().unwrap().take();
     match finished {
         Some((Finish::Copy, shot)) => output::copy_to_clipboard(&shot)?,
-        Some((Finish::Save, shot)) => output::save_dialog(&shot)?,
+        Some((Finish::Save, shot)) => output::save(&shot, &crate::settings::Settings::load())?,
         Some((Finish::Pin, shot)) => output::spawn_pin(&shot, Some(pin_at))?,
         None => {}
     }

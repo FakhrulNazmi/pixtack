@@ -10,7 +10,10 @@ arrow if Windows hides it). Pixtack now waits in the background:
 
 - **F1**: take a screenshot
 - **F3**: pin whatever is on the clipboard (or, inside the editor, pin the selection)
-- **Tray icon**: left-click = screenshot; right-click = Capture, Pin clipboard, Restart, Quit
+- **Tray icon**: left-click = screenshot; right-click = Capture, Pin clipboard,
+  Settings…, Restart, Quit
+
+The hotkeys and more can be changed in [Settings](#settings).
 
 The first time, Windows SmartScreen may say "Windows protected your PC" because the
 exe isn't signed. Click **More info → Run anyway**.
@@ -41,6 +44,7 @@ sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
 | `pixtack capture` | take one screenshot and open the editor |
 | `pixtack pin <file.png> [x y]` | pin an image (optionally at x, y) |
 | `pixtack pin-clipboard` | pin the clipboard (image, color code or text) |
+| `pixtack settings` | open the Settings window |
 
 ## Controls
 
@@ -125,6 +129,24 @@ the **mouse wheel scrolls** it and **Ctrl + wheel** changes the tool size.
 
 Pins whatever is on the clipboard: an image as is, a color code (`#FF5733`,
 `rgb(255, 87, 51)`) as a swatch, any other text as a small note.
+
+## Settings
+
+Tray icon → right-click → **Settings…**
+
+| Setting | What it does |
+|---|---|
+| Hotkeys | Capture (F1) and Pin clipboard (F3). Click **Change**, press the new keys (e.g. Ctrl+Shift+A); Esc cancels, Backspace = no hotkey. Keys another app uses are refused. The pin key also pins the selection inside the editor |
+| Folder | where saves go (default: Pictures\Pixtack) |
+| Save without asking | Ctrl+S / Save icon saves straight into the folder as `Pixtack_<time>.png` and says where; otherwise the dialog opens in that folder |
+| Format | PNG or JPG (with quality). The clipboard is always PNG |
+| Start with Windows | starts Pixtack when you sign in (a `Pixtack` value under `HKCU\…\CurrentVersion\Run`, updated if the exe moves) |
+| Remember the last tool | the editor opens with the last tool, color, size and eraser mode |
+
+**Save** applies everything straight away, new hotkeys included; **Cancel** changes
+nothing. The settings live in `%APPDATA%\Pixtack\settings.toml`, a plain text file you
+can also edit (Pixtack picks up changes within a second). The editor's remembered
+tool is in `state.toml` next to it.
 
 ## Download
 

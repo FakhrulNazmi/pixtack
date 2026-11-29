@@ -272,7 +272,7 @@ impl eframe::App for Pin {
                     }
                     if ui.button("Save as…").clicked() {
                         ui.close_menu();
-                        if let Err(e) = output::save_dialog(&self.shot) {
+                        if let Err(e) = output::save_dialog(&self.shot, &crate::settings::Settings::load()) {
                             eprintln!("save failed: {e}");
                         }
                     }

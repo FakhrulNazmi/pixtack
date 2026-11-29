@@ -3,6 +3,7 @@
 
 use crate::output::{self, Shot};
 use crate::raster;
+use crate::settings::{Settings, State};
 use anyhow::{anyhow, Result};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Key, Painter, Pos2, Rect, Stroke,
@@ -31,6 +32,52 @@ enum Tool {
     Text,
     Mosaic,
     Blur,
+}
+
+impl Tool {
+    const ALL: [Tool; 10] = [
+        Tool::Select,
+        Tool::Rect,
+        Tool::Line,
+        Tool::Arrow,
+        Tool::Pen,
+        Tool::Marker,
+        Tool::Eraser,
+        Tool::Text,
+        Tool::Mosaic,
+        Tool::Blur,
+    ];
+
+    /// The name stored in `state.toml`.
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Select => "Move",
+            Tool::Rect => "Rect",
+            Tool::Line => "Line",
+            Tool::Arrow => "Arrow",
+            Tool::Pen => "Pen",
+            Tool::Marker => "Marker",
+            Tool::Eraser => "Eraser",
+            Tool::Text => "Text",
+            Tool::Mosaic => "Mosaic",
+            Tool::Blur => "Blur",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.name() == name)
+    }
+}
+
+/// Remember the tool, color and size for the next capture (if the setting is on).
+impl Drop for Editor {
+    fn drop(&mut self) {
+        if self.remember {
+            if let Err(e) = self.state().save() {
+                eprintln!("could not remember the editor's tool: {e}");
+            }
+        }
+    }
 }
 
 /// The eraser's brush is this many times the size setting (1–12 → 4–48 pt).
@@ -338,7 +385,40 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Is an editor open in any pixtack process? (Lets the daemon leave F3 to it.)
+/// The daemon sets this event when the pin hotkey is pressed while an editor is
+/// open: the hotkey itself never reaches the editor's window.
+#[cfg(windows)]
+const PIN_EVENT: &str = r"Local\pixtack-pin-request";
+
+#[cfg(windows)]
+static PIN_REQUEST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Daemon side: ask the open editor to pin its selection.
+pub fn request_pin() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent};
+        const EVENT_MODIFY_STATE: u32 = 0x0002;
+        let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(PIN_EVENT).as_ptr());
+        if !h.is_null() {
+            SetEvent(h);
+            CloseHandle(h);
+        }
+    }
+}
+
+/// Editor side: has the daemon asked us to pin since the last check?
+#[cfg(windows)]
+fn pin_requested() -> bool {
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    PIN_REQUEST
+        .get()
+        .is_some_and(|&h| unsafe { WaitForSingleObject(h as _, 0) } == WAIT_OBJECT_0)
+}
+
+/// Is an editor open in any pixtack process? (Lets the daemon leave the pin key to it.)
 /// Windows only for now; elsewhere the daemon only knows about editors it started.
 pub fn editor_is_open() -> bool {
     #[cfg(windows)]
@@ -368,7 +448,19 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
             wide(EDITOR_MUTEX).as_ptr(),
         )
     };
+    // Auto-reset: each request is seen once.
+    #[cfg(windows)]
+    PIN_REQUEST.get_or_init(|| unsafe {
+        windows_sys::Win32::System::Threading::CreateEventW(
+            std::ptr::null(),
+            0,
+            0,
+            wide(PIN_EVENT).as_ptr(),
+        ) as usize
+    });
     let outcome: Outcome = Arc::new(Mutex::new(None));
+    let settings = Settings::load();
+    let app_settings = settings.clone();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -399,6 +491,13 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
             );
             editor.preset = preset;
             editor.tall = tall.then_some(0.0);
+            if app_settings.remember_tool {
+                editor.remember = true;
+                if let Some(state) = State::load() {
+                    editor.restore(&state);
+                }
+            }
+            editor.settings = app_settings;
             Ok(Box::new(editor))
         }),
     )
@@ -408,7 +507,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
     let result = outcome.lock().unwrap().take();
     match result {
         Some(Done::Image(Action::Copy, img)) => output::copy_to_clipboard(&img)?,
-        Some(Done::Image(Action::Save, img)) => output::save_dialog(&img)?,
+        Some(Done::Image(Action::Save, img)) => output::save(&img, &settings)?,
         Some(Done::Image(Action::Pin, img)) => output::spawn_pin(&img, None)?,
         Some(Done::Pin(img, at)) => output::spawn_pin(&img, Some((at.x, at.y)))?,
         Some(Done::Text(text)) => output::copy_text(&text)?,
@@ -461,12 +560,19 @@ struct Editor {
     preset: Option<[f32; 4]>, // region (capture pixels) to select on the first frame
     // F3 is a global hotkey of the daemon, so the key never reaches this window;
     // read the keyboard state directly instead.
+    #[cfg_attr(windows, allow(dead_code))] // Windows gets pin requests from the daemon
     keyboard: Option<device_query::DeviceState>,
+    #[cfg_attr(windows, allow(dead_code))]
     f3_down: bool,
     /// Tall-image mode: how far the image is scrolled up, in points.
     tall: Option<f32>,
     /// Eraser mode: drag a rectangle (true) or a round brush (false).
     eraser_area: bool,
+    settings: Settings,
+    /// Write the tool, color and size to `state.toml` on close.
+    remember: bool,
+    /// "Save without asking" running on a background thread.
+    save_job: Option<std::sync::mpsc::Receiver<anyhow::Result<std::path::PathBuf>>>,
     /// OCR running on a background thread.
     ocr_job: Option<std::sync::mpsc::Receiver<anyhow::Result<crate::ocr::OcrText>>>,
     /// A short message over the selection ("Copied 3 lines"), and until when.
@@ -518,9 +624,32 @@ impl Editor {
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
             eraser_area: false,
+            settings: Settings::default(),
+            remember: false,
+            save_job: None,
             ocr_job: None,
             notice: None,
             close_at: None,
+        }
+    }
+
+    /// Start with a remembered tool, color, size and eraser mode.
+    fn restore(&mut self, st: &State) {
+        if let Some(t) = Tool::from_name(&st.tool) {
+            self.tool = t;
+        }
+        let [r, g, b, a] = st.color;
+        self.color = Color32::from_rgba_unmultiplied(r, g, b, a);
+        self.width = st.width;
+        self.eraser_area = st.eraser_area;
+    }
+
+    fn state(&self) -> State {
+        State {
+            tool: self.tool.name().to_owned(),
+            color: self.color.to_srgba_unmultiplied(),
+            width: self.width,
+            eraser_area: self.eraser_area,
         }
     }
 
@@ -549,17 +678,26 @@ impl Editor {
     }
 
     /// True once per F3 press, even when another program swallowed the key event.
+    /// Did the pin hotkey fire while it was swallowed by the daemon's global hotkey?
     fn poll_f3(&mut self, ctx: &egui::Context) -> bool {
-        use device_query::{DeviceQuery, Keycode};
-        let Some(kb) = &self.keyboard else {
-            return false;
-        };
-        let down = kb.get_keys().contains(&Keycode::F3);
-        let pressed = down && !self.f3_down;
-        self.f3_down = down;
         // No window event arrives for a swallowed key, so keep checking.
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        pressed
+        #[cfg(windows)]
+        {
+            pin_requested()
+        }
+        // Elsewhere: watch F3 on the keyboard directly.
+        #[cfg(not(windows))]
+        {
+            use device_query::{DeviceQuery, Keycode};
+            let Some(kb) = &self.keyboard else {
+                return false;
+            };
+            let down = kb.get_keys().contains(&Keycode::F3);
+            let pressed = down && !self.f3_down;
+            self.f3_down = down;
+            pressed
+        }
     }
 
     /// Image pixels per point in tall mode: 1:1 physical pixels, or narrower
@@ -574,6 +712,9 @@ impl Editor {
     }
 
     fn finish(&mut self, ctx: &egui::Context, action: Option<Action>) {
+        if matches!(action, Some(Action::Save)) && self.settings.save_without_asking {
+            return self.start_quick_save(ctx);
+        }
         self.commit_text();
         if self.effects_dirty {
             self.rebuild_effects(ctx);
@@ -661,6 +802,29 @@ impl Editor {
         p.text(at, Align2::LEFT_CENTER, &label, font, Color32::WHITE);
     }
 
+    // ---------- save without asking ----------
+
+    /// Save into the settings' folder on a background thread; `poll_ocr`
+    /// shows "Saved to …" and closes.
+    fn start_quick_save(&mut self, ctx: &egui::Context) {
+        if self.save_job.is_some() || self.close_at.is_some() || self.selection.is_none() {
+            return;
+        }
+        self.commit_text();
+        if self.effects_dirty {
+            self.rebuild_effects(ctx);
+        }
+        let (img, settings) = (self.render(), self.settings.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(output::save_to_folder(&img, &settings));
+            ctx.request_repaint();
+        });
+        self.save_job = Some(rx);
+        self.notice = Some(("Saving…".to_owned(), f64::INFINITY));
+    }
+
     // ---------- OCR ----------
 
     /// Read the text in the selection (as it looks now, marks included) on a
@@ -686,6 +850,28 @@ impl Editor {
 
     fn poll_ocr(&mut self, ctx: &egui::Context, now: f64) {
         use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.save_job {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                Ok(Ok(path)) => {
+                    self.save_job = None;
+                    let folder = path
+                        .parent()
+                        .and_then(|d| d.file_name())
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    self.notice = Some((format!("Saved to {folder}"), now + 0.8));
+                    self.close_at = Some(now + 0.8);
+                }
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    // Couldn't write there (no permission, disk full...): ask instead.
+                    self.save_job = None;
+                    self.notice = None;
+                    self.settings.save_without_asking = false;
+                    self.finish(ctx, Some(Action::Save));
+                    return;
+                }
+            }
+        }
         if let Some(rx) = &self.ocr_job {
             let result = match rx.try_recv() {
                 Err(TryRecvError::Empty) => return,
@@ -1829,6 +2015,7 @@ impl Editor {
         // ---- keyboard ----
         let typing = self.typing.is_some();
         let f3_global = self.poll_f3(ctx);
+        let pin_key = self.settings.pin_hotkey.clone();
         let mut keys = ctx.input(|i| {
             let cmd = i.modifiers.command || i.modifiers.ctrl;
             let mut arrows = Vec2::ZERO;
@@ -1851,7 +2038,8 @@ impl Editor {
                 copy: (cmd && i.key_pressed(Key::C))
                     || i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 save: cmd && i.key_pressed(Key::S),
-                pin: i.key_pressed(Key::F3),
+                // Reaches the window when no daemon holds it as a global hotkey.
+                pin: pin_key.pressed_in(i),
                 ocr: cmd && i.key_pressed(Key::T),
                 undo: cmd && !i.modifiers.shift && i.key_pressed(Key::Z),
                 redo: cmd
@@ -2879,6 +3067,74 @@ mod tests {
             _ => "other",
         }).collect();
         assert_eq!(kinds, ["line", "area"], "selection now {:?}", ed.selection);
+    }
+
+    /// The daemon's "pin now" signal reaches an open editor exactly once.
+    #[cfg(windows)]
+    #[test]
+    fn pin_request_signal_is_seen_once() {
+        PIN_REQUEST.get_or_init(|| unsafe {
+            windows_sys::Win32::System::Threading::CreateEventW(
+                std::ptr::null(),
+                0,
+                0,
+                wide(PIN_EVENT).as_ptr(),
+            ) as usize
+        });
+        while pin_requested() {} // clear anything left over
+        assert!(!pin_requested());
+        request_pin();
+        assert!(pin_requested());
+        assert!(!pin_requested(), "auto-reset: one request, one pin");
+    }
+
+    #[test]
+    fn tool_state_round_trip() {
+        for t in Tool::ALL {
+            assert!(Tool::from_name(t.name()) == Some(t));
+        }
+        let mut ed = editor();
+        ed.tool = Tool::Eraser;
+        ed.color = Color32::from_rgb(1, 2, 3);
+        ed.width = 7.5;
+        ed.eraser_area = true;
+        let st = ed.state();
+        let mut other = editor();
+        other.restore(&State::from_text(&st.to_text()).unwrap());
+        assert!(other.tool == Tool::Eraser);
+        assert_eq!(other.color, Color32::from_rgb(1, 2, 3));
+        assert_eq!(other.width, 7.5);
+        assert!(other.eraser_area);
+    }
+
+    #[test]
+    fn pin_key_from_the_settings_pins_in_the_editor() {
+        use egui::{Event, Key, Modifiers};
+        let ctx = ctx();
+        let mut ed = editor();
+        ed.settings.pin_hotkey = crate::settings::Hotkey::parse("Ctrl+Shift+P").unwrap();
+        drive(&mut ed, &ctx, vec![]);
+        ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(400.0, 300.0)));
+        ed.editing = true;
+        let key = |key, mods: Modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: mods,
+        };
+        drive(&mut ed, &ctx, vec![key(Key::F3, Modifiers::NONE)]);
+        assert!(ed.outcome.lock().unwrap().is_none(), "F3 is no longer the pin key");
+        let ctrl_shift = Modifiers { ctrl: true, shift: true, command: true, ..Default::default() };
+        // Like a real window: the held modifiers are part of the frame's input too.
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            modifiers: ctrl_shift,
+            events: vec![key(Key::P, ctrl_shift)],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| ed.frame(ctx));
+        assert!(matches!(*ed.outcome.lock().unwrap(), Some(Done::Pin(..))));
     }
 
     #[test]

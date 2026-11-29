@@ -9,6 +9,8 @@ mod output;
 mod pin;
 mod raster;
 mod scroll;
+mod settings;
+mod settings_window;
 
 use anyhow::{anyhow, Result};
 
@@ -18,9 +20,11 @@ Pixtack — screenshot, annotate, pin
 USAGE:
     pixtack                 start in the background with a tray icon (same as `pixtack daemon`)
     pixtack daemon          stay in the background: F1 = capture, F3 = pin clipboard
+                            (hotkeys can be changed in Settings)
     pixtack capture         take one screenshot now and open the editor
     pixtack pin <file.png> [x y]  pin an image on top of all windows (optionally at x, y)
     pixtack pin-clipboard   pin whatever is on the clipboard (image, text or color)
+    pixtack settings        open the Settings window
 ";
 
 fn main() -> Result<()> {
@@ -42,6 +46,7 @@ fn main() -> Result<()> {
         Some("pin-clipboard") => pin::run_from_clipboard(),
         Some("scroll") => scroll::run(&args[2..]),
         Some("edit") => editor::run_edit(&args[2..]),
+        Some("settings") => settings_window::run(),
         Some("pin") => {
             let path = args
                 .get(2)
