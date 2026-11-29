@@ -84,6 +84,11 @@ enum Mark {
         points: Vec<Pos2>,
         width: f32,
     },
+    /// The eraser in Area mode: wipes everything earlier inside the rectangle.
+    EraseArea {
+        a: Pos2,
+        b: Pos2,
+    },
 }
 
 /// Which sides of the selection a resize grip moves.
@@ -460,6 +465,8 @@ struct Editor {
     f3_down: bool,
     /// Tall-image mode: how far the image is scrolled up, in points.
     tall: Option<f32>,
+    /// Eraser mode: drag a rectangle (true) or a round brush (false).
+    eraser_area: bool,
     /// OCR running on a background thread.
     ocr_job: Option<std::sync::mpsc::Receiver<anyhow::Result<crate::ocr::OcrText>>>,
     /// A short message over the selection ("Copied 3 lines"), and until when.
@@ -510,6 +517,7 @@ impl Editor {
             keyboard: std::panic::catch_unwind(device_query::DeviceState::new).ok(),
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
+            eraser_area: false,
             ocr_job: None,
             notice: None,
             close_at: None,
@@ -872,10 +880,14 @@ impl Editor {
 
     fn push_mark(&mut self, m: Mark) {
         self.snapshot();
-        if matches!(m, Mark::Effect { .. }) {
+        if matches!(m, Mark::Effect { .. }) || (is_erase(Some(&m)) && self.has_effects()) {
             self.effects_dirty = true;
         }
         self.marks.push(m);
+    }
+
+    fn has_effects(&self) -> bool {
+        self.marks.iter().any(|m| matches!(m, Mark::Effect { .. }))
     }
 
     fn undo(&mut self) {
@@ -936,6 +948,7 @@ impl Editor {
                 (w, self.color)
             }
             Mark::Erase { width, .. } => (width / ERASER_SCALE, self.color),
+            Mark::EraseArea { .. } => (self.width, self.color),
         };
         self.width = width.clamp(1.0, 12.0);
         self.color = color;
@@ -987,6 +1000,7 @@ impl Editor {
                     *width = w * ERASER_SCALE;
                 }
             }
+            Mark::EraseArea { .. } => {}
         }
         self.drop_snapshot_if_unchanged();
     }
@@ -1070,26 +1084,58 @@ impl Editor {
 
     /// Re-apply every mosaic/blur to a fresh copy of the capture and re-upload it.
     fn rebuild_effects(&mut self, ctx: &egui::Context) {
-        let jobs: Vec<_> = self
+        // In drawing order, so an eraser stroke wipes the mosaic/blur drawn
+        // before it (back to the original pixels) but not the ones after it.
+        enum Job {
+            Effect((u32, u32, u32, u32), Effect, f32),
+            Brush(Vec<[f32; 2]>, f32),
+            Area((u32, u32, u32, u32)),
+        }
+        let (o, s) = (self.origin, self.scale);
+        let to_px = |p: &Pos2| [(p.x - o.x) * s, (p.y - o.y) * s];
+        let jobs: Vec<Job> = self
             .marks
             .iter()
+            .chain(self.current.as_ref().filter(|m| is_erase(Some(*m))))
             .filter_map(|m| match m {
                 Mark::Effect {
                     a,
                     b,
                     kind,
                     strength,
-                } => Some((self.px_rect(Rect::from_two_pos(*a, *b)), *kind, *strength)),
+                } => Some(Job::Effect(self.px_rect(Rect::from_two_pos(*a, *b)), *kind, *strength)),
+                Mark::Erase { points, width } => {
+                    Some(Job::Brush(points.iter().map(to_px).collect(), width * s))
+                }
+                Mark::EraseArea { a, b } => Some(Job::Area(self.px_rect(Rect::from_two_pos(*a, *b)))),
                 _ => None,
             })
             .collect();
 
         self.shot = self.original.clone();
-        for ((x0, y0, x1, y1), kind, strength) in jobs {
-            let amount = (strength * self.scale).round().max(1.0);
-            match kind {
-                Effect::Mosaic => raster::pixelate(&mut self.shot, x0, y0, x1, y1, amount as u32),
-                Effect::Blur => raster::blur(&mut self.shot, x0, y0, x1, y1, amount as usize),
+        let mut any_effect = false;
+        for job in jobs {
+            match job {
+                Job::Effect((x0, y0, x1, y1), kind, strength) => {
+                    any_effect = true;
+                    let amount = (strength * self.scale).round().max(1.0);
+                    match kind {
+                        Effect::Mosaic => {
+                            raster::pixelate(&mut self.shot, x0, y0, x1, y1, amount as u32)
+                        }
+                        Effect::Blur => {
+                            raster::blur(&mut self.shot, x0, y0, x1, y1, amount as usize)
+                        }
+                    }
+                }
+                // Nothing to wipe until some mosaic/blur exists.
+                Job::Brush(pts, w) if any_effect => {
+                    raster::restore_polyline(&mut self.shot, &self.original, &pts, w)
+                }
+                Job::Area((x0, y0, x1, y1)) if any_effect => {
+                    raster::restore_rect(&mut self.shot, &self.original, x0, y0, x1, y1)
+                }
+                _ => {}
             }
         }
 
@@ -1137,6 +1183,7 @@ impl Editor {
                     width: width * 4.0,
                 }
             }
+            Tool::Eraser if self.eraser_area => Mark::EraseArea { a: p, b: p },
             Tool::Eraser => Mark::Erase {
                 points: vec![p],
                 width: width * ERASER_SCALE,
@@ -1249,7 +1296,9 @@ impl Editor {
             Drag::Draw => {
                 let p = p.clamp(sel.min, sel.max);
                 match self.current.as_mut() {
-                    Some(Mark::Rect { b, .. }) | Some(Mark::Effect { b, .. }) => *b = p,
+                    Some(Mark::Rect { b, .. })
+                    | Some(Mark::Effect { b, .. })
+                    | Some(Mark::EraseArea { b, .. }) => *b = p,
                     Some(Mark::Line { a, b, mid, .. }) => {
                         *b = p;
                         *mid = a.lerp(p, 0.5); // straight while drawing
@@ -1260,6 +1309,9 @@ impl Editor {
                         }
                     }
                     _ => {}
+                }
+                if is_erase(self.current.as_ref()) && self.has_effects() {
+                    self.effects_dirty = true; // show mosaic/blur being erased
                 }
             }
         }
@@ -1275,7 +1327,9 @@ impl Editor {
         if let Drag::Draw = self.drag {
             if let Some(m) = self.current.take() {
                 let tiny = match &m {
-                    Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } => {
+                    Mark::Rect { a, b, .. }
+                    | Mark::Effect { a, b, .. }
+                    | Mark::EraseArea { a, b } => {
                         let r = Rect::from_two_pos(*a, *b);
                         r.width() < 2.0 || r.height() < 2.0
                     }
@@ -1283,7 +1337,7 @@ impl Editor {
                 };
                 if !tiny {
                     // An eraser stroke can't be seen, so don't select it.
-                    let pickable = !matches!(m, Mark::Erase { .. });
+                    let pickable = !is_erase(Some(&m));
                     self.push_mark(m);
                     self.picked = pickable.then(|| self.marks.len() - 1);
                 }
@@ -1355,7 +1409,7 @@ impl Editor {
 
         let to_px = |p: Pos2| [(p.x - o.x) * s - x0 as f32, (p.y - o.y) * s - y0 as f32];
         // What the eraser brings back: the screenshot with mosaic/blur, no marks.
-        let base = self.marks.iter().any(|m| matches!(m, Mark::Erase { .. })).then(|| out.clone());
+        let base = self.marks.iter().any(|m| is_erase(Some(m))).then(|| out.clone());
         for mark in &self.marks {
             match mark {
                 Mark::Rect { a, b, color, width } => {
@@ -1434,6 +1488,20 @@ impl Editor {
                     let pts: Vec<[f32; 2]> = points.iter().copied().map(to_px).collect();
                     if let Some(base) = &base {
                         raster::restore_polyline(&mut out, base, &pts, width * s);
+                    }
+                }
+                Mark::EraseArea { a, b } => {
+                    let (p, q) = (to_px(*a), to_px(*b));
+                    let px = |v: f32| v.round().max(0.0) as u32;
+                    if let Some(base) = &base {
+                        raster::restore_rect(
+                            &mut out,
+                            base,
+                            px(p[0].min(q[0])),
+                            px(p[1].min(q[1])),
+                            px(p[0].max(q[0])),
+                            px(p[1].max(q[1])),
+                        );
                     }
                 }
             }
@@ -1536,7 +1604,7 @@ fn arrow_head(a: Pos2, b: Pos2, width: f32) -> [Pos2; 2] {
 
 fn translate_mark(m: &mut Mark, d: Vec2) {
     match m {
-        Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } => {
+        Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } | Mark::EraseArea { a, b } => {
             *a += d;
             *b += d;
         }
@@ -1595,7 +1663,7 @@ fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
         Mark::Pen { points, width, .. } => dist_to_polyline(p, points) <= width / 2.0 + SLACK,
         Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size).expand(3.0).contains(p),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
-        Mark::Erase { .. } => false, // invisible: can't be grabbed
+        Mark::Erase { .. } | Mark::EraseArea { .. } => false, // invisible: can't be grabbed
     }
 }
 
@@ -1647,7 +1715,12 @@ fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
         Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b),
         Mark::Erase { points, width } => around(points, *width),
+        Mark::EraseArea { a, b } => Rect::from_two_pos(*a, *b),
     }
+}
+
+fn is_erase(m: Option<&Mark>) -> bool {
+    matches!(m, Some(Mark::Erase { .. } | Mark::EraseArea { .. }))
 }
 
 /// The screenshot's texture and where it's drawn, so the eraser can paint it back.
@@ -1657,6 +1730,14 @@ fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
     match mark {
         Mark::Erase { points, width } => {
             p.add(erase_mesh(points, width / 2.0, under));
+        }
+        Mark::EraseArea { a, b } => {
+            let (tex, full) = under;
+            let r = Rect::from_two_pos(*a, *b);
+            let uv = |q: Pos2| {
+                pos2((q.x - full.min.x) / full.width(), (q.y - full.min.y) / full.height())
+            };
+            p.image(tex, r, Rect::from_min_max(uv(r.min), uv(r.max)), Color32::WHITE);
         }
         Mark::Rect { a, b, color, width } => {
             p.rect_stroke(Rect::from_two_pos(*a, *b), 0.0, Stroke::new(*width, *color));
@@ -2020,7 +2101,14 @@ impl eframe::App for Editor {
                     paint_mark(&clipped, m, (tex_id, full));
                 }
                 // The eraser's brush, so you see what it will wipe.
-                if let (true, Tool::Eraser, Some(h)) = (self.editing, self.tool, hover) {
+                if let Some(Mark::EraseArea { a, b }) = &self.current {
+                    let r = Rect::from_two_pos(*a, *b);
+                    clipped.rect_stroke(r, 0.0, Stroke::new(3.0_f32, Color32::from_black_alpha(140)));
+                    clipped.rect_stroke(r, 0.0, Stroke::new(1.2_f32, Color32::WHITE));
+                }
+                if let (true, Tool::Eraser, false, Some(h)) =
+                    (self.editing, self.tool, self.eraser_area, hover)
+                {
                     if sel.contains(h) && grip_at(sel, h).is_none() {
                         let r = self.width * ERASER_SCALE / 2.0;
                         painter.circle_stroke(h, r, Stroke::new(3.0_f32, Color32::from_black_alpha(140)));
@@ -2180,8 +2268,8 @@ impl eframe::App for Editor {
                                 (
                                     Tool::Eraser,
                                     Icon::Eraser,
-                                    "Eraser: drag over drawings to wipe them away \
-                                     (mosaic/blur stay: click one and press Delete)",
+                                    "Eraser: wipe away drawings, mosaic and blur \
+                                     (Brush or Area, next to this bar)",
                                 ),
                                 (Tool::Text, Icon::Text, "Text: click to type"),
                                 (Tool::Mosaic, Icon::Mosaic, "Mosaic: pixelate an area"),
@@ -2197,12 +2285,33 @@ impl eframe::App for Editor {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             ui.spacing_mut().interact_size.y = ICON_BTN - 8.0;
                             let (old_color, old_width) = (self.color, self.width);
-                            ui.color_edit_button_srgba(&mut self.color).on_hover_text("Color");
-                            ui.spacing_mut().slider_width = 64.0;
-                            ui.add(
-                                egui::Slider::new(&mut self.width, 1.0..=12.0).show_value(false),
-                            )
-                            .on_hover_text("Size / strength (or mouse wheel)");
+                            if self.tool == Tool::Eraser {
+                                // The eraser has no color; choose how it erases instead.
+                                if ui
+                                    .selectable_label(!self.eraser_area, "Brush")
+                                    .on_hover_text("Erase along the mouse, like a pen")
+                                    .clicked()
+                                {
+                                    self.eraser_area = false;
+                                }
+                                if ui
+                                    .selectable_label(self.eraser_area, "Area")
+                                    .on_hover_text("Drag a rectangle: erase everything inside")
+                                    .clicked()
+                                {
+                                    self.eraser_area = true;
+                                }
+                            } else {
+                                ui.color_edit_button_srgba(&mut self.color).on_hover_text("Color");
+                            }
+                            if !(self.tool == Tool::Eraser && self.eraser_area) {
+                                ui.spacing_mut().slider_width = 64.0;
+                                ui.add(
+                                    egui::Slider::new(&mut self.width, 1.0..=12.0)
+                                        .show_value(false),
+                                )
+                                .on_hover_text("Size / strength (or mouse wheel)");
+                            }
                             // Changes also apply to the picked mark.
                             let (color, size) = (self.color != old_color, self.width != old_width);
                             if color || size {
@@ -2215,7 +2324,8 @@ impl eframe::App for Editor {
 
             // ---- action icons, in a column to the right of the selection ----
             let col_w = ICON_BTN + 12.0;
-            let col_h = 7.0 * (ICON_BTN + 4.0) + 2.0 * 9.0 + 12.0;
+            let icons = if crate::ocr::AVAILABLE { 8.0 } else { 7.0 };
+            let col_h = icons * (ICON_BTN + 4.0) + 2.0 * 9.0 + 12.0;
             let top = sel.min.y.min(screen.max.y - col_h - 6.0).max(screen.min.y + 6.0);
             let (pivot, at) = if sel.max.x + 6.0 + col_w < screen.max.x {
                 (Align2::LEFT_TOP, pos2(sel.max.x + 6.0, top))
@@ -2584,6 +2694,74 @@ mod tests {
         ed.undo(); // the blue line
         ed.undo(); // the eraser stroke
         assert_eq!(px(&ed.render(), 100, 50), [255, 0, 0]);
+    }
+
+    /// A 200×100 checkerboard (so mosaic/blur visibly change it).
+    fn checker_editor() -> Editor {
+        let mut rgba = Vec::with_capacity(200 * 100 * 4);
+        for y in 0..100 {
+            for x in 0..200 {
+                let v = if (x / 3 + y / 3) % 2 == 0 { 0 } else { 255 };
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let shot = Shot { width: 200, height: 100, rgba };
+        let mut ed = Editor::new(shot, Vec::new(), Pos2::ZERO, (0, 0), Arc::new(Mutex::new(None)));
+        ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+        ed
+    }
+
+    fn pixel(shot: &Shot, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * shot.width + x) * 4) as usize;
+        shot.rgba[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn erasing_mosaic_restores_only_that_part() {
+        let ctx = ctx();
+        let mut ed = checker_editor();
+        let mosaic = |a: Pos2, b: Pos2| Mark::Effect { a, b, kind: Effect::Mosaic, strength: 10.0 };
+        ed.push_mark(mosaic(pos2(0.0, 0.0), pos2(200.0, 100.0)));
+        // Area-erase the left part, brush-erase a stripe on the right.
+        ed.push_mark(Mark::EraseArea { a: pos2(0.0, 0.0), b: pos2(60.0, 100.0) });
+        ed.push_mark(Mark::Erase { points: vec![pos2(150.0, 0.0), pos2(150.0, 100.0)], width: 10.0 });
+        // A mosaic drawn after the eraser isn't erased.
+        ed.push_mark(mosaic(pos2(20.0, 40.0), pos2(50.0, 70.0)));
+        ed.rebuild_effects(&ctx);
+
+        let (orig, shot) = (&ed.original, &ed.shot);
+        let same = |x0: u32, x1: u32, y0: u32, y1: u32| {
+            (y0..y1).all(|y| (x0..x1).all(|x| pixel(shot, x, y) == pixel(orig, x, y)))
+        };
+        assert!(same(0, 60, 0, 35), "area-erased part is the original again");
+        assert!(same(146, 154, 0, 100), "brushed stripe is the original again");
+        assert!(!same(80, 140, 0, 100), "the rest is still mosaic");
+        assert!(!same(20, 50, 40, 70), "the later mosaic stays");
+
+        // The export matches, and undo brings the mosaic back.
+        let out = ed.render();
+        assert_eq!(pixel(&out, 10, 10), pixel(orig, 10, 10));
+        ed.undo();
+        ed.undo();
+        ed.undo();
+        ed.rebuild_effects(&ctx);
+        assert!(!(0..60).all(|x| pixel(&ed.shot, x, 10) == pixel(&ed.original, x, 10)));
+    }
+
+    #[test]
+    fn area_eraser_wipes_marks_inside_the_rectangle() {
+        let mut ed = editor();
+        ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+        ed.push_mark(Mark::Pen {
+            points: vec![pos2(10.0, 50.0), pos2(190.0, 50.0)],
+            color: Color32::RED,
+            width: 6.0,
+        });
+        ed.push_mark(Mark::EraseArea { a: pos2(80.0, 20.0), b: pos2(120.0, 80.0) });
+        let out = ed.render();
+        assert_eq!(pixel(&out, 100, 50), [255, 255, 255, 255]);
+        assert_eq!(pixel(&out, 40, 50), [255, 0, 0, 255]);
+        assert_eq!(pixel(&out, 130, 50), [255, 0, 0, 255]);
     }
 
     #[test]

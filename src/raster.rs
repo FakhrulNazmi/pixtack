@@ -27,6 +27,19 @@ pub fn restore_polyline(shot: &mut Shot, base: &Shot, pts: &[[f32; 2]], width: f
     });
 }
 
+/// The eraser's Area mode: put `base`'s pixels back inside [x0, x1) × [y0, y1).
+pub fn restore_rect(shot: &mut Shot, base: &Shot, x0: u32, y0: u32, x1: u32, y1: u32) {
+    let (x1, y1) = (x1.min(shot.width), y1.min(shot.height));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let w = shot.width as usize;
+    for y in y0 as usize..y1 as usize {
+        let (from, to) = ((y * w + x0 as usize) * 4, (y * w + x1 as usize) * 4);
+        shot.rgba[from..to].copy_from_slice(&base.rgba[from..to]);
+    }
+}
+
 /// Call `f` once with the byte index of every pixel the stroke covers.
 fn for_each_stroke_pixel(
     width_px: u32,

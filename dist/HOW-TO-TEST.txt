@@ -17,7 +17,8 @@ TAKE A SCREENSHOT
 - Press F1 (or left-click the blue tray icon).
 - Hover over a window and click to capture it, or drag to select any area.
 - Draw on it with the tools under the selection: rectangle, arrow, pen,
-  text, mosaic/blur (to hide private info), eraser (wipe away what you drew).
+  text, mosaic/blur (to hide private info), eraser (Brush or Area: wipe away
+  what you drew, including part of a mosaic/blur).
   Mouse wheel = thicker/thinner.
 - The icons on the right: undo, redo, scrolling capture, pin, save,
   copy text, cancel, copy.

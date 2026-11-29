@@ -11,7 +11,7 @@ The first release.
 - **Capture** (F1 or the tray icon): click a window or drag a region. A magnifier
   shows the pixels and the color under the cursor; C copies the color.
 - **Annotate**: rectangle, line, arrow (bendable), pen, marker, text, mosaic and blur,
-  and an eraser that wipes away drawings.
+  and an eraser (brush or area) that wipes away drawings and parts of mosaic/blur.
   Move, resize and recolor marks after drawing; undo and redo.
 - **Copy, save or pin** the result. Pins stay on top of everything; drag to move,
   wheel to zoom, right-click → Edit to draw on them again.
