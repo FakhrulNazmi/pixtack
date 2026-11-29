@@ -4,6 +4,7 @@
 mod editor;
 mod hotkey;
 mod icon;
+mod log;
 mod ocr;
 mod output;
 mod pin;
@@ -39,15 +40,39 @@ fn main() -> Result<()> {
     }
 
     let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
+    let command = args.get(1).map_or("daemon", String::as_str);
+    log::init(command);
+    let result = run(command, &args);
+    if let Err(e) = &result {
+        // Release builds have no console: log it and say so.
+        log::alert(&format!("Pixtack couldn't {}:\n\n{e:#}", doing(command)));
+    }
+    result
+}
+
+/// What a command was doing, for "Pixtack couldn't …".
+fn doing(command: &str) -> &'static str {
+    match command {
+        "capture" => "finish the screenshot",
+        "pin" => "pin the image",
+        "pin-clipboard" => "pin the clipboard",
+        "scroll" => "finish the scrolling capture",
+        "edit" => "open the editor",
+        "settings" => "open Settings",
+        _ => "start",
+    }
+}
+
+fn run(command: &str, args: &[String]) -> Result<()> {
+    match command {
         // Double-clicking the exe starts the background mode (tray icon, F1/F3).
-        None | Some("daemon") => hotkey::run(),
-        Some("capture") => editor::run(),
-        Some("pin-clipboard") => pin::run_from_clipboard(),
-        Some("scroll") => scroll::run(&args[2..]),
-        Some("edit") => editor::run_edit(&args[2..]),
-        Some("settings") => settings_window::run(),
-        Some("pin") => {
+        "daemon" => hotkey::run(),
+        "capture" => editor::run(),
+        "pin-clipboard" => pin::run_from_clipboard(),
+        "scroll" => scroll::run(&args[2..]),
+        "edit" => editor::run_edit(&args[2..]),
+        "settings" => settings_window::run(),
+        "pin" => {
             let path = args
                 .get(2)
                 .ok_or_else(|| anyhow!("usage: pixtack pin <image.png>"))?;
@@ -57,7 +82,7 @@ fn main() -> Result<()> {
             };
             pin::run_from_file(path, at)
         }
-        Some(_) => {
+        _ => {
             eprint!("{USAGE}");
             Ok(())
         }

@@ -224,7 +224,7 @@ of the stitcher's decisions and the stitched result.
   monitors). With mixed display scaling, pins may land a few pixels off.
 - Background mode works on Windows and Linux/X11; the tray icon is Windows only. On macOS
   (and Wayland), bind `pixtack capture` to a key in your system shortcut settings instead.
-- Window detection uses the OS window list; on Windows a few hidden system windows may
-  get highlighted.
-- Errors are not shown anywhere yet (there's no console in release builds).
+- Errors are written to `%APPDATA%\Pixtack\pixtack.log` (Settings → **Open log
+  folder**); the ones you need to know about, like a failed save or a hotkey another
+  app uses, also pop up a message.
 - After rebuilding, use tray → **Restart** so the background process runs the new exe.

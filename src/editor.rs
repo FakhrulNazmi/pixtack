@@ -74,7 +74,7 @@ impl Drop for Editor {
     fn drop(&mut self) {
         if self.remember {
             if let Err(e) = self.state().save() {
-                eprintln!("could not remember the editor's tool: {e}");
+                crate::log::error!("could not remember the editor's tool: {e}");
             }
         }
     }
@@ -301,10 +301,17 @@ fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
             if w.is_minimized().val().unwrap_or(false) {
                 return None;
             }
-            let x: i32 = w.x().val()?;
-            let y: i32 = w.y().val()?;
-            let ww: u32 = w.width().val()?;
-            let wh: u32 = w.height().val()?;
+            // Windows: skip windows you can't see, and use the visible frame,
+            // not the invisible resize border around it.
+            #[cfg(windows)]
+            let (x, y, ww, wh) = {
+                let id: u32 = w.id().val()?;
+                let (l, t, r, b) = windows_filter::visible_frame(id).ok()?;
+                (l, t, (r - l).max(0) as u32, (b - t).max(0) as u32)
+            };
+            #[cfg(not(windows))]
+            let (x, y, ww, wh): (i32, i32, u32, u32) =
+                (w.x().val()?, w.y().val()?, w.width().val()?, w.height().val()?);
             // Relative to this monitor; windows on other monitors fall outside `bounds`.
             let r = Rect::from_min_size(
                 pos2((x - mx) as f32 * ratio, (y - my) as f32 * ratio),
@@ -326,6 +333,67 @@ fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
 
 pub fn run() -> Result<()> {
     run_with(capture_screen(None)?, None, false)
+}
+
+/// Which windows are worth highlighting when hovering, and where they really are.
+#[cfg(windows)]
+mod windows_filter {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+
+    /// The window's visible frame (left, top, right, bottom in screen pixels), or
+    /// why it should be skipped.
+    pub fn visible_frame(id: u32) -> Result<(i32, i32, i32, i32), &'static str> {
+        let hwnd = id as usize as HWND;
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return Err("hidden");
+            }
+            // Cloaked: suspended Store apps, windows on other virtual desktops.
+            let mut cloaked: u32 = 0;
+            let size = std::mem::size_of::<u32>() as u32;
+            if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as _, &mut cloaked as *mut u32 as *mut _, size) == 0
+                && cloaked != 0
+            {
+                return Err("cloaked");
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TOOLWINDOW != 0 {
+                return Err("tool window");
+            }
+            if ex & WS_EX_TRANSPARENT != 0 {
+                return Err("click-through overlay");
+            }
+            let mut r: RECT = std::mem::zeroed();
+            let size = std::mem::size_of::<RECT>() as u32;
+            if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as _, &mut r as *mut RECT as *mut _, size) != 0 {
+                return Err("no frame");
+            }
+            Ok((r.left, r.top, r.right, r.bottom))
+        }
+    }
+
+    /// Every window on this PC and whether hovering would highlight it:
+    /// `cargo test --bin pixtack list_windows -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn list_windows() {
+        for w in xcap::Window::all().unwrap() {
+            let id = w.id().unwrap();
+            let title = w.title().unwrap_or_default();
+            let app = w.app_name().unwrap_or_default();
+            let verdict = match visible_frame(id) {
+                Ok(f) => format!("KEEP {f:?}"),
+                Err(why) => format!("skip ({why})"),
+            };
+            println!("{verdict:40} {app} | {title}");
+        }
+    }
 }
 
 /// Edit a pinned image: `pixtack edit <file.png> <x> <y>`, where x, y is the pin's
@@ -864,6 +932,9 @@ impl Editor {
                 }
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                     // Couldn't write there (no permission, disk full...): ask instead.
+                    if let Ok(Err(e)) = rx.try_recv() {
+                        crate::log::error!("could not save into the folder: {e:#}");
+                    }
                     self.save_job = None;
                     self.notice = None;
                     self.settings.save_without_asking = false;
@@ -887,7 +958,10 @@ impl Editor {
                     *self.outcome.lock().unwrap() = Some(Done::Text(t.text));
                 }
                 Ok(t) => self.notice = Some((t.summary(), now + 1.5)),
-                Err(e) => self.notice = Some((e.to_string(), now + 4.0)),
+                Err(e) => {
+                    crate::log::error!("OCR failed: {e:#}");
+                    self.notice = Some((e.to_string(), now + 4.0));
+                }
             }
         }
         if let Some(t) = self.close_at {

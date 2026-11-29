@@ -63,7 +63,7 @@ pub fn copy_text(text: &str) -> Result<()> {
 pub fn copy_in_background(shot: Shot) {
     std::thread::spawn(move || {
         if let Err(e) = copy_to_clipboard(&shot) {
-            eprintln!("copy failed: {e}");
+            crate::log::alert(&format!("Pixtack couldn't copy the image:\n\n{e:#}"));
         }
     });
 }
@@ -146,7 +146,7 @@ pub fn save(shot: &Shot, settings: &Settings) -> Result<()> {
     if settings.save_without_asking {
         match save_to_folder(shot, settings) {
             Ok(_) => return Ok(()),
-            Err(e) => eprintln!("could not save into the folder ({e}); asking instead"),
+            Err(e) => crate::log::error!("could not save into the folder ({e:#}); asking instead"),
         }
     }
     save_dialog(shot, settings)
@@ -225,5 +225,20 @@ mod tests {
         let px = image::open(&j).unwrap().to_rgb8().get_pixel(1, 1).0;
         assert!(px[0] > 170 && px[1] < 60, "{px:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saving_into_a_folder_that_cant_exist_is_an_error() {
+        // A "folder" inside a file can't be created.
+        let file = std::env::temp_dir().join(format!("pixtack-not-a-dir-{}", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let settings = Settings {
+            save_folder: file.join("sub").display().to_string(),
+            save_without_asking: true,
+            ..Default::default()
+        };
+        let shot = Shot { width: 2, height: 2, rgba: vec![0; 16] };
+        assert!(save_to_folder(&shot, &settings).is_err());
+        let _ = std::fs::remove_file(file);
     }
 }

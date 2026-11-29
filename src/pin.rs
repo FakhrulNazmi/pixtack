@@ -103,14 +103,14 @@ impl Pin {
     /// Close this pin and reopen its image in the editor, at the same spot.
     fn edit(&self, ctx: &egui::Context) {
         let Some(rect) = ctx.input(|i| i.viewport().inner_rect) else {
-            eprintln!("edit: unknown pin position");
+            crate::log::error!("edit: unknown pin position");
             return;
         };
         let ppp = ctx.pixels_per_point();
         let (x, y) = ((rect.min.x * ppp).round() as i32, (rect.min.y * ppp).round() as i32);
         match output::spawn_edit(&self.shot, x, y) {
             Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Err(e) => eprintln!("edit failed: {e}"),
+            Err(e) => crate::log::alert(&format!("Pixtack couldn't open the editor:\n\n{e:#}")),
         }
     }
 
@@ -273,7 +273,7 @@ impl eframe::App for Pin {
                     if ui.button("Save as…").clicked() {
                         ui.close_menu();
                         if let Err(e) = output::save_dialog(&self.shot, &crate::settings::Settings::load()) {
-                            eprintln!("save failed: {e}");
+                            crate::log::alert(&format!("Pixtack couldn't save the image:\n\n{e:#}"));
                         }
                     }
                     if ui.button("Reset zoom").clicked() {

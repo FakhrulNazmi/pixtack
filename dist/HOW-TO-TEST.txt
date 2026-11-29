@@ -58,6 +58,8 @@ Pixtack is free, open-source software under the GNU GPL v3 or later
 PLEASE TELL ME
 --------------
 - What didn't work, or what confused you (a screenshot helps!)
+- The log file, if something went wrong: right-click the tray icon ->
+  Settings... -> Open log folder, and send pixtack.log
 - Your Windows version and display scaling
   (Settings -> System -> Display -> Scale, e.g. 100%, 125%, 150%)
 - Whether you have more than one monitor

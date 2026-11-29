@@ -23,4 +23,7 @@ The first release.
 - **Settings** (tray menu): change the hotkeys, a save folder with "save without
   asking", PNG or JPG, start with Windows, and remember the last tool, color and size.
 - A tray icon with Capture, Pin clipboard, Settings, Restart and Quit.
+- Errors go to a log file (Settings → Open log folder); failures you need to know
+  about, like a failed save, show a message. Hovering only highlights windows you
+  can actually see, with their exact edges.
 - One small exe (about 5.9 MB), nothing to install. Windows 10 and 11.

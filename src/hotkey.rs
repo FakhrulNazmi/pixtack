@@ -44,7 +44,7 @@ impl Launcher {
         }
         match Command::new(&self.exe).arg("capture").spawn() {
             Ok(child) => self.running = Some(child),
-            Err(e) => eprintln!("could not start capture: {e}"),
+            Err(e) => crate::log::error!("could not start capture: {e}"),
         }
     }
 
@@ -57,7 +57,7 @@ impl Launcher {
         }
         // Each pin is its own window, so several can be open at once.
         if let Err(e) = Command::new(&self.exe).arg("pin-clipboard").spawn() {
-            eprintln!("could not pin clipboard: {e}");
+            crate::log::error!("could not pin clipboard: {e}");
         }
     }
 
@@ -93,7 +93,7 @@ impl Registered {
                         std::thread::sleep(std::time::Duration::from_millis(100));
                     }
                     Err(e) => {
-                        eprintln!("could not register {hk}: {e}");
+                        crate::log::error!("could not register {hk}: {e}");
                         return None;
                     }
                 }
@@ -103,6 +103,25 @@ impl Registered {
         // The same key twice can't be registered; capture wins.
         let pin = if s.pin_hotkey == s.capture_hotkey { None } else { one(&s.pin_hotkey) };
         Registered { capture, pin }
+    }
+
+    /// Say which wanted hotkeys couldn't be registered (another app holds them).
+    fn report_missing(&self, s: &Settings) {
+        let missing: Vec<String> = [
+            (&s.capture_hotkey, self.capture.is_some(), "Capture"),
+            (&s.pin_hotkey, self.pin.is_some(), "Pin clipboard"),
+        ]
+        .into_iter()
+        .filter(|(hk, ok, _)| !hk.is_none() && !ok)
+        .map(|(hk, _, name)| format!("{hk} ({name})"))
+        .collect();
+        if !missing.is_empty() {
+            crate::log::alert_later(format!(
+                "These hotkeys are used by another app, so Pixtack can't use them:\n\n{}\n\n\
+                 Choose others in Settings (right-click the tray icon).",
+                missing.join("\n")
+            ));
+        }
     }
 
     fn unregister(&mut self, manager: &GlobalHotKeyManager) {
@@ -124,6 +143,7 @@ pub fn run() -> Result<()> {
     #[allow(unused_mut)] // reloaded on Windows
     let mut settings = Settings::load();
     let mut keys = Registered::register(&manager, &settings, true);
+    keys.report_missing(&settings);
     #[cfg(windows)]
     startup::apply(settings.start_with_windows);
     println!(
@@ -240,7 +260,7 @@ pub fn run() -> Result<()> {
                         paused = true;
                         match Command::new(&launcher.exe).arg("settings").spawn() {
                             Ok(child) => launcher.settings_window = Some(child),
-                            Err(e) => eprintln!("could not open settings: {e}"),
+                            Err(e) => crate::log::error!("could not open settings: {e}"),
                         }
                     }
                 } else if ev.id == *restart_item.id() || ev.id == *quit_item.id() {
@@ -257,6 +277,7 @@ pub fn run() -> Result<()> {
                 let old = std::mem::replace(&mut settings, Settings::load());
                 keys.unregister(&manager);
                 keys = Registered::register(&manager, &settings, false);
+                keys.report_missing(&settings);
                 capture_item.set_text(label("Capture", &settings.capture_hotkey));
                 pin_item.set_text(label("Pin clipboard", &settings.pin_hotkey));
                 let _ = tray.set_tooltip(Some(tooltip(&settings)));
@@ -340,7 +361,9 @@ pub mod startup {
                     (data.len() * 2) as u32,
                 );
                 if r != 0 {
-                    eprintln!("could not turn on start with Windows (error {r})");
+                    crate::log::alert_later(format!(
+                        "Pixtack couldn't turn on \"Start with Windows\" (registry error {r})."
+                    ));
                 }
             } else {
                 // Not there is fine too.

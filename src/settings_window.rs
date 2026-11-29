@@ -245,6 +245,16 @@ impl Window {
                     self.changing = None;
                     self.hotkey_error = None;
                 }
+                if ui
+                    .button("Open log folder")
+                    .on_hover_text("pixtack.log: errors, useful when reporting a problem")
+                    .clicked()
+                {
+                    let dir = settings::config_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    #[cfg(windows)]
+                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new("Save").strong())).clicked() {
                         self.save();
