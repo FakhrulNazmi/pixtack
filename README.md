@@ -71,6 +71,7 @@ icon to see its name and shortcut.
 | Erase | **Eraser**, then pick a mode in the small bar under it: **Brush** (dot icon: drag over things; the circle shows its size, wheel = size) or **Area** (rectangle icon: drag a rectangle; everything inside goes). Wipes drawings and parts of mosaic/blur, back to the original screenshot. Only affects what was drawn before it; undo brings it back |
 | Change size | mouse wheel (thickness, text size, eraser size, or mosaic/blur strength), also right after drawing |
 | Resize / recolor a mark | the mark you just drew stays selected (blue dashed box); click any other mark to select it. Then the mouse wheel, size slider or color button change it. Click empty space to deselect |
+| Colors | click the color button: 10 ready colors in one click, your last 3 custom colors, and **Custom…** for any color |
 | Color picker while editing | hold **Alt** to show the magnifier, Alt+C to copy |
 | Undo / Redo | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); moves, bends, deletes and text edits too |
 | Copy & close | Enter, Ctrl+C, or double-click |

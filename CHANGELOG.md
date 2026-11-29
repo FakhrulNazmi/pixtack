@@ -4,6 +4,12 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- The color button opens a palette: 10 common colors (red, orange, yellow, green,
+  blue, purple, pink, black, grey, white) in one click, your last 3 custom colors,
+  and Custom… for the full picker. Esc or a click outside closes it.
+
 ## 0.1.1
 
 - Pins and the scrolling-capture panel no longer get their own taskbar buttons.

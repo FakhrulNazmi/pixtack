@@ -696,6 +696,13 @@ struct Editor {
     tall: Option<f32>,
     /// Eraser mode: drag a rectangle (true) or a round brush (false).
     eraser_area: bool,
+    /// The colour palette under the colour button is open (and its full picker).
+    palette_open: bool,
+    custom_open: bool,
+    /// A press that closed the palette: ignored by the canvas until released.
+    swallow_press: bool,
+    /// The last few custom (non-preset) colours, newest first.
+    recent_colors: Vec<Color32>,
     settings: Settings,
     /// Write the tool, color and size to `state.toml` on close.
     remember: bool,
@@ -753,6 +760,10 @@ impl Editor {
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
             eraser_area: false,
+            palette_open: false,
+            custom_open: false,
+            swallow_press: false,
+            recent_colors: Vec::new(),
             settings: Settings::default(),
             remember: false,
             save_job: None,
@@ -771,6 +782,12 @@ impl Editor {
         self.color = Color32::from_rgba_unmultiplied(r, g, b, a);
         self.width = st.width;
         self.eraser_area = st.eraser_area;
+        self.recent_colors = st
+            .recent_colors
+            .iter()
+            .map(|&[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a))
+            .take(RECENT_COLORS)
+            .collect();
     }
 
     fn state(&self) -> State {
@@ -779,6 +796,95 @@ impl Editor {
             color: self.color.to_srgba_unmultiplied(),
             width: self.width,
             eraser_area: self.eraser_area,
+            recent_colors: self.recent_colors.iter().map(|c| c.to_srgba_unmultiplied()).collect(),
+        }
+    }
+
+    /// The palette under (or above) the colour button `btn` of toolbar `bar`.
+    fn color_palette(&mut self, ctx: &egui::Context, bar: Rect, btn: Rect) {
+        let screen = ctx.screen_rect();
+        let height = if self.custom_open { 330.0 } else { 120.0 };
+        let (pivot, at) = if bar.max.y + 4.0 + height < screen.max.y {
+            (Align2::CENTER_TOP, pos2(btn.center().x, bar.max.y + 4.0))
+        } else {
+            (Align2::CENTER_BOTTOM, pos2(btn.center().x, bar.min.y - 4.0))
+        };
+        let old = self.color;
+        let mut close = false;
+        let area = egui::Area::new(egui::Id::new("pixtack-color-palette"))
+            .order(egui::Order::Foreground)
+            .pivot(pivot)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for row in PRESET_COLORS.chunks(5) {
+                        ui.horizontal(|ui| {
+                            for &(name, [r, g, b]) in row {
+                                let c = Color32::from_rgb(r, g, b);
+                                if swatch(ui, c, self.color == c, name).clicked() {
+                                    self.color = c;
+                                    close = true;
+                                }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        for c in self.recent_colors.clone() {
+                            if swatch(ui, c, self.color == c, "Recent custom color").clicked() {
+                                self.color = c;
+                                close = true;
+                            }
+                        }
+                        let label = "Custom…";
+                        if ui
+                            .selectable_label(self.custom_open, label)
+                            .on_hover_text("Pick any color")
+                            .clicked()
+                        {
+                            self.custom_open = !self.custom_open;
+                        }
+                    });
+                    if self.custom_open {
+                        egui::widgets::color_picker::color_picker_color32(
+                            ui,
+                            &mut self.color,
+                            egui::widgets::color_picker::Alpha::Opaque,
+                        );
+                    }
+                });
+            });
+        // A press anywhere else (the canvas, another button) closes it.
+        let outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !area.response.rect.contains(p) && !btn.contains(p))
+        });
+        if outside {
+            close = true;
+            self.swallow_press = true;
+        }
+        if self.color != old {
+            let now = ctx.input(|i| i.time);
+            self.restyle_picked(now, false, true);
+        }
+        if close {
+            self.close_palette();
+        }
+    }
+
+    /// Close the colour palette; a custom colour picked in it joins the recent ones.
+    fn close_palette(&mut self) {
+        self.palette_open = false;
+        self.custom_open = false;
+        let c = self.color;
+        let preset = PRESET_COLORS.iter().any(|&(_, [r, g, b])| c == Color32::from_rgb(r, g, b));
+        if !preset {
+            self.recent_colors.retain(|&r| r != c);
+            self.recent_colors.insert(0, c);
+            self.recent_colors.truncate(RECENT_COLORS);
         }
     }
 
@@ -2244,6 +2350,8 @@ impl Editor {
             if keys.esc {
                 self.commit_text();
             }
+        } else if keys.esc && self.palette_open {
+            self.close_palette();
         } else {
             if keys.esc {
                 return self.finish(ctx, None);
@@ -2387,6 +2495,11 @@ impl Editor {
                     }
                     if resp.secondary_clicked() {
                         cancel = true;
+                    }
+                } else if self.palette_open || self.swallow_press {
+                    // A click outside the open palette only closes it.
+                    if self.swallow_press && !ctx.input(|i| i.pointer.any_down()) {
+                        self.swallow_press = false;
                     }
                 } else if let Some(sel) = self.selection {
                     // Step 2: adjust the region and draw inside it.
@@ -2614,6 +2727,7 @@ impl Editor {
             };
 
             let mut eraser_btn: Option<Rect> = None;
+            let mut color_btn: Option<Rect> = None;
             let bar = egui::Area::new(egui::Id::new("pixtack-toolbar"))
                 .order(egui::Order::Foreground)
                 .pivot(pivot)
@@ -2655,7 +2769,15 @@ impl Editor {
                             let (old_color, old_width) = (self.color, self.width);
                             if self.tool != Tool::Eraser {
                                 // The eraser has no color (its Brush/Area options sit under it).
-                                ui.color_edit_button_srgba(&mut self.color).on_hover_text("Color");
+                                let resp = color_button(ui, self.color, self.palette_open, "Color");
+                                if resp.clicked() {
+                                    if self.palette_open {
+                                        self.close_palette();
+                                    } else {
+                                        self.palette_open = true;
+                                    }
+                                }
+                                color_btn = Some(resp.rect);
                             }
                             if !(self.tool == Tool::Eraser && self.eraser_area) {
                                 ui.spacing_mut().slider_width = 64.0;
@@ -2703,6 +2825,15 @@ impl Editor {
                             });
                         });
                     });
+            }
+
+            // ---- colour palette: presets, recent custom colours, full picker ----
+            match color_btn {
+                Some(btn) if self.palette_open => self.color_palette(ctx, bar.response.rect, btn),
+                _ => {
+                    self.palette_open = false; // no colour button (eraser)
+                    self.custom_open = false;
+                }
             }
 
             // ---- action icons, in a column to the right of the selection ----
@@ -2814,6 +2945,66 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
 }
 
 /// Like `icon_button`, highlighted while `selected` (the active tool).
+/// The palette's preset colours, two rows of five.
+const PRESET_COLORS: [(&str, [u8; 3]); 10] = [
+    ("Red", [255, 40, 40]),
+    ("Orange", [255, 140, 26]),
+    ("Yellow", [255, 214, 10]),
+    ("Green", [46, 184, 75]),
+    ("Blue", [30, 111, 255]),
+    ("Purple", [142, 68, 236]),
+    ("Pink", [255, 79, 163]),
+    ("Black", [0, 0, 0]),
+    ("Grey", [138, 138, 138]),
+    ("White", [255, 255, 255]),
+];
+/// How many custom colours the palette remembers.
+const RECENT_COLORS: usize = 3;
+
+/// The toolbar's colour button: the current colour and a small arrow.
+fn color_button(ui: &mut egui::Ui, color: Color32, open: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(44.0, ICON_BTN - 8.0), egui::Sense::click());
+    let resp = resp.on_hover_text(tip);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if resp.hovered() || open {
+            p.rect_filled(rect.expand(2.0), 6.0, ui.visuals().widgets.hovered.bg_fill);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let sw = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(26.0, rect.height() - 4.0));
+        p.rect_filled(sw, 4.0, color);
+        p.rect_stroke(sw, 4.0, Stroke::new(1.0_f32, Color32::from_gray(140)));
+        let c = pos2(rect.max.x - 8.0, rect.center().y);
+        let tri = if open {
+            vec![c + vec2(-4.0, 2.0), c + vec2(4.0, 2.0), c + vec2(0.0, -3.0)]
+        } else {
+            vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)]
+        };
+        let fg = if open { ACCENT } else { ui.visuals().strong_text_color() };
+        p.add(egui::Shape::convex_polygon(tri, fg, Stroke::NONE));
+    }
+    resp
+}
+
+/// One colour in the palette; the current one has a ring.
+fn swatch(ui: &mut egui::Ui, color: Color32, current: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+    let resp = resp.on_hover_text(tip);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let inner = if resp.hovered() { rect } else { rect.shrink(1.0) };
+        p.rect_filled(inner, 5.0, color);
+        p.rect_stroke(inner, 5.0, Stroke::new(1.0_f32, Color32::from_gray(110)));
+        if current {
+            p.rect_stroke(rect.expand(2.5), 7.0, Stroke::new(2.0_f32, ACCENT));
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+    }
+    resp
+}
+
 fn icon_toggle(ui: &mut egui::Ui, icon: Icon, tip: &str, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ICON_BTN, ICON_BTN), egui::Sense::click());
     let resp = resp.on_hover_text(tip);
@@ -3221,6 +3412,91 @@ mod tests {
         }
         drive(ed, ctx, vec![button(to, false)]);
         drive(ed, ctx, vec![]);
+    }
+
+    fn click_at(ed: &mut Editor, ctx: &egui::Context, p: Pos2) {
+        use egui::{Event, PointerButton};
+        let button = |pressed| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        drive(ed, ctx, vec![Event::PointerMoved(p)]);
+        drive(ed, ctx, vec![button(true)]);
+        drive(ed, ctx, vec![button(false)]);
+        drive(ed, ctx, vec![]);
+    }
+
+    /// An editor in drawing mode with a 300×200 selection on an 800×600 screen.
+    fn editing_editor(ctx: &egui::Context) -> Editor {
+        let mut ed = editor();
+        drive(&mut ed, ctx, vec![]);
+        ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(400.0, 300.0)));
+        ed.editing = true;
+        ed.tool = Tool::Rect;
+        drive(&mut ed, ctx, vec![]);
+        ed
+    }
+
+    /// Clicking a preset in the open palette sets the colour (also on the picked
+    /// mark) and closes the palette.
+    #[test]
+    fn palette_preset_sets_the_color() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        ed.push_mark(line(pos2(150.0, 150.0), pos2(250.0, 250.0)));
+        ed.picked = Some(0);
+        let presets: Vec<Color32> =
+            PRESET_COLORS.iter().map(|&(_, [r, g, b])| Color32::from_rgb(r, g, b)).collect();
+        // Find a preset by clicking along the area under the toolbar.
+        let mut hit = None;
+        'scan: for y in (340..440).step_by(4) {
+            for x in (0..800).step_by(4) {
+                ed.palette_open = true;
+                ed.color = Color32::from_rgb(1, 2, 3);
+                drive(&mut ed, &ctx, vec![]);
+                click_at(&mut ed, &ctx, pos2(x as f32, y as f32));
+                if presets.contains(&ed.color) {
+                    hit = Some(ed.color);
+                    break 'scan;
+                }
+            }
+        }
+        let c = hit.expect("no click hit a preset in the palette");
+        assert!(!ed.palette_open, "picking a preset closes the palette");
+        assert!(matches!(ed.marks[0], Mark::Line { color, .. } if color == c), "picked mark recolored");
+    }
+
+    /// A click outside the open palette only closes it: nothing gets drawn, and a
+    /// custom colour picked meanwhile joins the recent colours.
+    #[test]
+    fn click_outside_closes_the_palette_without_drawing() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        ed.palette_open = true;
+        ed.color = Color32::from_rgb(10, 20, 30); // as if picked with Custom
+        drive(&mut ed, &ctx, vec![]);
+        mouse_drag(&mut ed, &ctx, pos2(150.0, 130.0), pos2(250.0, 200.0));
+        assert!(!ed.palette_open);
+        assert!(ed.marks.is_empty(), "the closing click drew a mark");
+        assert_eq!(ed.recent_colors, vec![Color32::from_rgb(10, 20, 30)]);
+
+        // The next drag draws as usual.
+        mouse_drag(&mut ed, &ctx, pos2(150.0, 130.0), pos2(250.0, 200.0));
+        assert_eq!(ed.marks.len(), 1);
+    }
+
+    #[test]
+    fn recent_colors_are_newest_first_without_presets_or_repeats() {
+        let mut ed = editor();
+        for c in [(1, 1, 1), (2, 2, 2), (255, 40, 40), (1, 1, 1), (3, 3, 3), (4, 4, 4)] {
+            ed.color = Color32::from_rgb(c.0, c.1, c.2);
+            ed.palette_open = true;
+            ed.close_palette();
+        }
+        let rgb = |v| Color32::from_rgb(v, v, v);
+        assert_eq!(ed.recent_colors, vec![rgb(4), rgb(3), rgb(1)]);
     }
 
     /// Clicking the toolbar's Area button switches the eraser to Area mode

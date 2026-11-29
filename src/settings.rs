@@ -129,6 +129,8 @@ pub struct State {
     pub color: [u8; 4],
     pub width: f32,
     pub eraser_area: bool,
+    /// Custom colours picked lately, newest first.
+    pub recent_colors: Vec<[u8; 4]>,
 }
 
 impl State {
@@ -136,23 +138,29 @@ impl State {
         let [r, g, b, a] = self.color;
         format!(
             "# What the Pixtack editor remembers between captures.\n\
-             tool = {}\ncolor = \"#{r:02X}{g:02X}{b:02X}{a:02X}\"\nwidth = {}\neraser_area = {}\n",
+             tool = {}\ncolor = \"#{r:02X}{g:02X}{b:02X}{a:02X}\"\nwidth = {}\neraser_area = {}\n\
+             recent_colors = \"{}\"\n",
             Value::Str(self.tool.clone()).to_text(),
             self.width,
-            self.eraser_area
+            self.eraser_area,
+            self.recent_colors.iter().map(|&c| hex_color(c)).collect::<Vec<_>>().join(",")
         )
     }
 
     /// None when the file is missing or unusable.
     pub fn from_text(text: &str) -> Option<Self> {
         let map = parse(text);
-        let hex = map.get("color")?.str()?.strip_prefix('#')?;
-        let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
         Some(State {
             tool: map.get("tool")?.str()?.to_owned(),
-            color: [byte(0)?, byte(2)?, byte(4)?, if hex.len() >= 8 { byte(6)? } else { 255 }],
+            color: parse_hex_color(map.get("color")?.str()?)?,
             width: map.get("width")?.float()?.clamp(1.0, 12.0) as f32,
             eraser_area: map.get("eraser_area").and_then(Value::bool).unwrap_or(false),
+            // Older files have none; bad entries are skipped.
+            recent_colors: map
+                .get("recent_colors")
+                .and_then(Value::str)
+                .map(|s| s.split(',').filter_map(|c| parse_hex_color(c.trim())).collect())
+                .unwrap_or_default(),
         })
     }
 
@@ -163,6 +171,20 @@ impl State {
     pub fn save(&self) -> std::io::Result<()> {
         write_atomic(&state_path(), &self.to_text())
     }
+}
+
+/// "#RRGGBB" or "#RRGGBBAA".
+fn parse_hex_color(text: &str) -> Option<[u8; 4]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 && hex.len() != 8 {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?, if hex.len() == 8 { byte(6)? } else { 255 }])
+}
+
+fn hex_color([r, g, b, a]: [u8; 4]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
 }
 
 // ---------- files ----------
@@ -557,8 +579,19 @@ mod tests {
 
     #[test]
     fn state_round_trip_and_bad_state() {
-        let st = State { tool: "Eraser".into(), color: [255, 40, 40, 255], width: 4.5, eraser_area: true };
+        let st = State {
+            tool: "Eraser".into(),
+            color: [255, 40, 40, 255],
+            width: 4.5,
+            eraser_area: true,
+            recent_colors: vec![[1, 2, 3, 255], [200, 100, 50, 255]],
+        };
         assert_eq!(State::from_text(&st.to_text()), Some(st));
+        // Files from 0.1.x have no recent colors; bad ones are skipped.
+        let old = State::from_text("tool = \"Pen\"\ncolor = \"#FF0000\"\nwidth = 3").unwrap();
+        assert!(old.recent_colors.is_empty());
+        let bad = "tool = \"Pen\"\ncolor = \"#FF0000\"\nwidth = 3\nrecent_colors = \"#12,#00FF00\"";
+        assert_eq!(State::from_text(bad).unwrap().recent_colors, vec![[0, 255, 0, 255]]);
         assert_eq!(State::from_text("tool = \"Pen\"\ncolor = \"nonsense\"\nwidth = 3"), None);
         assert_eq!(State::from_text(""), None);
     }
