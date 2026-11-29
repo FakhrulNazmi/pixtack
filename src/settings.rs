@@ -129,6 +129,8 @@ pub struct State {
     pub color: [u8; 4],
     pub width: f32,
     pub eraser_area: bool,
+    /// "Plain", "Outline" or "Box".
+    pub text_style: String,
     /// Custom colours picked lately, newest first.
     pub recent_colors: Vec<[u8; 4]>,
 }
@@ -139,10 +141,11 @@ impl State {
         format!(
             "# What the Pixtack editor remembers between captures.\n\
              tool = {}\ncolor = \"#{r:02X}{g:02X}{b:02X}{a:02X}\"\nwidth = {}\neraser_area = {}\n\
-             recent_colors = \"{}\"\n",
+             text_style = {}\nrecent_colors = \"{}\"\n",
             Value::Str(self.tool.clone()).to_text(),
             self.width,
             self.eraser_area,
+            Value::Str(self.text_style.clone()).to_text(),
             self.recent_colors.iter().map(|&c| hex_color(c)).collect::<Vec<_>>().join(",")
         )
     }
@@ -155,6 +158,7 @@ impl State {
             color: parse_hex_color(map.get("color")?.str()?)?,
             width: map.get("width")?.float()?.clamp(1.0, 12.0) as f32,
             eraser_area: map.get("eraser_area").and_then(Value::bool).unwrap_or(false),
+            text_style: map.get("text_style").and_then(Value::str).unwrap_or("Plain").to_owned(),
             // Older files have none; bad entries are skipped.
             recent_colors: map
                 .get("recent_colors")
@@ -584,12 +588,14 @@ mod tests {
             color: [255, 40, 40, 255],
             width: 4.5,
             eraser_area: true,
+            text_style: "Box".into(),
             recent_colors: vec![[1, 2, 3, 255], [200, 100, 50, 255]],
         };
         assert_eq!(State::from_text(&st.to_text()), Some(st));
         // Files from 0.1.x have no recent colors; bad ones are skipped.
         let old = State::from_text("tool = \"Pen\"\ncolor = \"#FF0000\"\nwidth = 3").unwrap();
         assert!(old.recent_colors.is_empty());
+        assert_eq!(old.text_style, "Plain");
         let bad = "tool = \"Pen\"\ncolor = \"#FF0000\"\nwidth = 3\nrecent_colors = \"#12,#00FF00\"";
         assert_eq!(State::from_text(bad).unwrap().recent_colors, vec![[0, 255, 0, 255]]);
         assert_eq!(State::from_text("tool = \"Pen\"\ncolor = \"nonsense\"\nwidth = 3"), None);

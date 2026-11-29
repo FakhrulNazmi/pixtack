@@ -125,6 +125,38 @@ fn blend(shot: &mut Shot, x: i32, y: i32, color: [u8; 4], coverage: f32) {
     shot.rgba[i + 3] = 255;
 }
 
+/// Fill [x0, x1) × [y0, y1) with a straight-alpha color.
+pub fn fill_rect(shot: &mut Shot, x0: u32, y0: u32, x1: u32, y1: u32, color: [u8; 4]) {
+    for y in y0..y1.min(shot.height) {
+        for x in x0..x1.min(shot.width) {
+            blend(shot, x as i32, y as i32, color, 1.0);
+        }
+    }
+}
+
+/// Width and height (pixels) of text as `draw_text` lays it out.
+pub fn text_size(font: &ab_glyph::FontRef, text: &str, px_size: f32) -> (f32, f32) {
+    use ab_glyph::{Font, ScaleFont};
+    let scaled = font.as_scaled(px_size);
+    let mut width: f32 = 0.0;
+    let mut lines = 0;
+    for line in text.lines() {
+        lines += 1;
+        let (mut caret, mut prev) = (0.0, None);
+        for ch in line.chars() {
+            let id = scaled.glyph_id(ch);
+            if let Some(p) = prev {
+                caret += scaled.kern(p, id);
+            }
+            caret += scaled.h_advance(id);
+            prev = Some(id);
+        }
+        width = width.max(caret);
+    }
+    let line_h = scaled.height() + scaled.line_gap();
+    (width, line_h * lines.max(1) as f32 - scaled.line_gap())
+}
+
 /// Draw (possibly multi-line) text with its top-left corner at (x, y).
 pub fn draw_text(
     shot: &mut Shot,

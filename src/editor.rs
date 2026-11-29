@@ -24,6 +24,7 @@ const TALL_SIDE: f32 = 70.0;
 enum Tool {
     Select, // drag inside the region to move it
     Rect,
+    Ellipse,
     Line,
     Arrow,
     Pen,
@@ -35,9 +36,10 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 10] = [
+    const ALL: [Tool; 11] = [
         Tool::Select,
         Tool::Rect,
+        Tool::Ellipse,
         Tool::Line,
         Tool::Arrow,
         Tool::Pen,
@@ -53,6 +55,7 @@ impl Tool {
         match self {
             Tool::Select => "Move",
             Tool::Rect => "Rect",
+            Tool::Ellipse => "Ellipse",
             Tool::Line => "Line",
             Tool::Arrow => "Arrow",
             Tool::Pen => "Pen",
@@ -83,6 +86,101 @@ impl Drop for Editor {
 /// The eraser's brush is this many times the size setting (1–12 → 4–48 pt).
 const ERASER_SCALE: f32 = 4.0;
 
+/// How a text mark stands out from the screenshot behind it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TextStyle {
+    Plain,
+    /// A thin outline in the contrasting color (black or white).
+    Outline,
+    /// A box in the contrasting color behind the text.
+    Box,
+}
+
+impl TextStyle {
+    const ALL: [TextStyle; 3] = [TextStyle::Plain, TextStyle::Outline, TextStyle::Box];
+
+    /// The name stored in `state.toml`.
+    fn name(self) -> &'static str {
+        match self {
+            TextStyle::Plain => "Plain",
+            TextStyle::Outline => "Outline",
+            TextStyle::Box => "Box",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<TextStyle> {
+        TextStyle::ALL.into_iter().find(|t| t.name() == name)
+    }
+}
+
+/// Black for light colors, white for dark ones: the text outline / box color.
+fn contrast(c: Color32) -> Color32 {
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+    if luma > 150.0 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Outline thickness and box padding for text of `size`.
+fn outline_width(size: f32) -> f32 {
+    (size / 16.0).max(1.0)
+}
+fn box_padding(size: f32) -> Vec2 {
+    vec2(size * 0.3, size * 0.12)
+}
+
+/// Directions of the outline copies drawn around text.
+const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+const OUTLINE_DIRS: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (-1.0, 0.0),
+    (0.0, 1.0),
+    (0.0, -1.0),
+    (D, D),
+    (-D, D),
+    (D, -D),
+    (-D, -D),
+];
+
+/// A closed ellipse outline inside `r`, as points.
+fn ellipse_points(r: Rect) -> Vec<Pos2> {
+    const N: usize = 72;
+    let (c, h) = (r.center(), r.size() / 2.0);
+    (0..=N)
+        .map(|k| {
+            let a = k as f32 / N as f32 * std::f32::consts::TAU;
+            c + vec2(a.cos() * h.x, a.sin() * h.y)
+        })
+        .collect()
+}
+
+/// Shift while drawing: `b` moved so a→b is a square's diagonal (`square`) or a
+/// line at a multiple of 45°, kept inside `sel`.
+fn constrain(a: Pos2, b: Pos2, square: bool, sel: Rect) -> Pos2 {
+    let d = b - a;
+    let v = if square {
+        let side = d.x.abs().max(d.y.abs());
+        vec2(side * d.x.signum(), side * d.y.signum())
+    } else {
+        let step = std::f32::consts::FRAC_PI_4;
+        let angle = (d.y.atan2(d.x) / step).round() * step;
+        vec2(angle.cos(), angle.sin()) * d.length()
+    };
+    // Shrink (keeping the shape) until the end is inside the selection.
+    let mut t: f32 = 1.0;
+    for (v, lo, hi, a) in [(v.x, sel.min.x, sel.max.x, a.x), (v.y, sel.min.y, sel.max.y, a.y)] {
+        if v > 0.0 {
+            t = t.min((hi - a) / v);
+        } else if v < 0.0 {
+            t = t.min((lo - a) / v);
+        }
+    }
+    a + v * t.max(0.0)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Effect {
     Mosaic,
@@ -91,11 +189,13 @@ enum Effect {
 
 #[derive(Clone, PartialEq)]
 enum Mark {
+    /// A rectangle, or the ellipse inside it.
     Rect {
         a: Pos2,
         b: Pos2,
         color: Color32,
         width: f32,
+        ellipse: bool,
     },
     /// A line or arrow from `a` to `b` that passes through `mid`.
     /// Dragging `mid` off-centre bends it into a smooth curve.
@@ -117,6 +217,7 @@ enum Mark {
         text: String,
         color: Color32,
         size: f32,
+        style: TextStyle,
     },
     /// Mosaic / blur are baked into the pixels (see `rebuild_effects`).
     Effect {
@@ -696,6 +797,10 @@ struct Editor {
     tall: Option<f32>,
     /// Eraser mode: drag a rectangle (true) or a round brush (false).
     eraser_area: bool,
+    /// The style new text gets (and the picked text, when changed).
+    text_style: TextStyle,
+    /// Shift is held: draw squares, circles and 45° lines.
+    shift_down: bool,
     /// The colour palette under the colour button is open (and its full picker).
     palette_open: bool,
     custom_open: bool,
@@ -760,6 +865,8 @@ impl Editor {
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
             eraser_area: false,
+            text_style: TextStyle::Plain,
+            shift_down: false,
             palette_open: false,
             custom_open: false,
             swallow_press: false,
@@ -782,6 +889,7 @@ impl Editor {
         self.color = Color32::from_rgba_unmultiplied(r, g, b, a);
         self.width = st.width;
         self.eraser_area = st.eraser_area;
+        self.text_style = TextStyle::from_name(&st.text_style).unwrap_or(TextStyle::Plain);
         self.recent_colors = st
             .recent_colors
             .iter()
@@ -796,6 +904,7 @@ impl Editor {
             color: self.color.to_srgba_unmultiplied(),
             width: self.width,
             eraser_area: self.eraser_area,
+            text_style: self.text_style.name().to_owned(),
             recent_colors: self.recent_colors.iter().map(|c| c.to_srgba_unmultiplied()).collect(),
         }
     }
@@ -872,6 +981,18 @@ impl Editor {
         }
         if close {
             self.close_palette();
+        }
+    }
+
+    /// Use `style` for new text, and for the picked text mark (one undo step).
+    fn set_text_style(&mut self, style: TextStyle) {
+        self.text_style = style;
+        let Some(i) = self.picked else { return };
+        if matches!(self.marks.get(i), Some(Mark::Text { style: s, .. }) if *s != style) {
+            self.snapshot();
+            if let Some(Mark::Text { style: s, .. }) = self.marks.get_mut(i) {
+                *s = style;
+            }
         }
     }
 
@@ -1445,9 +1566,11 @@ impl Editor {
             text,
             color,
             size,
+            style,
         } = self.marks.remove(i)
         {
             self.color = color;
+            self.text_style = style;
             self.width = ((size - 10.0) / 3.0).clamp(1.0, 12.0); // inverse of text_size
             self.text_counter += 1;
             self.typing = Some(Typing {
@@ -1477,12 +1600,13 @@ impl Editor {
     fn commit_text(&mut self) {
         if let Some(t) = self.typing.take() {
             if !t.text.trim().is_empty() {
-                let (color, size) = (self.color, self.text_size());
+                let (color, size, style) = (self.color, self.text_size(), self.text_style);
                 let mark = Mark::Text {
                     pos: t.pos,
                     text: t.text,
                     color,
                     size,
+                    style,
                 };
                 if t.reedit {
                     self.marks.push(mark); // already in the history
@@ -1616,11 +1740,12 @@ impl Editor {
         let (color, width) = (self.color, self.width);
         Some(match self.tool {
             Tool::Select | Tool::Text => return None,
-            Tool::Rect => Mark::Rect {
+            Tool::Rect | Tool::Ellipse => Mark::Rect {
                 a: p,
                 b: p,
                 color,
                 width,
+                ellipse: self.tool == Tool::Ellipse,
             },
             Tool::Line | Tool::Arrow => Mark::Line {
                 a: p,
@@ -1755,11 +1880,14 @@ impl Editor {
             }
             Drag::Draw => {
                 let p = p.clamp(sel.min, sel.max);
+                let shift = self.shift_down;
                 match self.current.as_mut() {
-                    Some(Mark::Rect { b, .. })
-                    | Some(Mark::Effect { b, .. })
-                    | Some(Mark::EraseArea { b, .. }) => *b = p,
+                    Some(Mark::Rect { a, b, .. }) => {
+                        *b = if shift { constrain(*a, p, true, sel) } else { p };
+                    }
+                    Some(Mark::Effect { b, .. }) | Some(Mark::EraseArea { b, .. }) => *b = p,
                     Some(Mark::Line { a, b, mid, .. }) => {
+                        let p = if shift { constrain(*a, p, false, sel) } else { p };
                         *b = p;
                         *mid = a.lerp(p, 0.5); // straight while drawing
                     }
@@ -1872,16 +2000,15 @@ impl Editor {
         let base = self.marks.iter().any(|m| is_erase(Some(m))).then(|| out.clone());
         for mark in &self.marks {
             match mark {
-                Mark::Rect { a, b, color, width } => {
+                Mark::Rect { a, b, color, width, ellipse } => {
                     let r = Rect::from_two_pos(*a, *b);
-                    let pts = [
-                        r.left_top(),
-                        r.right_top(),
-                        r.right_bottom(),
-                        r.left_bottom(),
-                        r.left_top(),
-                    ]
-                    .map(to_px);
+                    let pts: Vec<[f32; 2]> = if *ellipse {
+                        ellipse_points(r).into_iter().map(to_px).collect()
+                    } else {
+                        [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()]
+                            .map(to_px)
+                            .to_vec()
+                    };
                     raster::stroke_polyline(
                         &mut out,
                         &pts,
@@ -1929,16 +2056,43 @@ impl Editor {
                     text,
                     color,
                     size,
+                    style,
                 } => {
                     if let Some(font) = &font {
                         let [x, y] = to_px(*pos);
+                        let px = size * s;
+                        let back = contrast(*color).to_srgba_unmultiplied();
+                        match style {
+                            TextStyle::Plain => {}
+                            TextStyle::Outline => {
+                                let o = outline_width(*size) * s;
+                                for (dx, dy) in OUTLINE_DIRS {
+                                    raster::draw_text(
+                                        &mut out, font, text, x + dx * o, y + dy * o, px, back,
+                                    );
+                                }
+                            }
+                            TextStyle::Box => {
+                                let (w, h) = raster::text_size(font, text, px);
+                                let pad = box_padding(*size) * s;
+                                let r = |v: f32| v.round().max(0.0) as u32;
+                                raster::fill_rect(
+                                    &mut out,
+                                    r(x - pad.x),
+                                    r(y - pad.y),
+                                    r(x + w + pad.x),
+                                    r(y + h + pad.y),
+                                    back,
+                                );
+                            }
+                        }
                         raster::draw_text(
                             &mut out,
                             font,
                             text,
                             x,
                             y,
-                            size * s,
+                            px,
                             color.to_srgba_unmultiplied(),
                         );
                     }
@@ -2086,6 +2240,16 @@ fn text_rect(ctx: &egui::Context, pos: Pos2, text: &str, size: f32) -> Rect {
     Rect::from_min_size(pos, galley.size())
 }
 
+/// The text's area including its outline or box.
+fn text_bounds(ctx: &egui::Context, pos: Pos2, text: &str, size: f32, style: TextStyle) -> Rect {
+    let r = text_rect(ctx, pos, text, size);
+    match style {
+        TextStyle::Plain => r,
+        TextStyle::Outline => r.expand(outline_width(size)),
+        TextStyle::Box => r.expand2(box_padding(size)),
+    }
+}
+
 fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let t = if ab.length_sq() > 0.0 {
@@ -2111,6 +2275,10 @@ fn dist_to_polyline(p: Pos2, pts: &[Pos2]) -> f32 {
 fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
     const SLACK: f32 = 5.0;
     match m {
+        Mark::Rect { a, b, width, ellipse: true, .. } => {
+            // Only the outline counts, like a rectangle's border.
+            dist_to_polyline(p, &ellipse_points(Rect::from_two_pos(*a, *b))) <= width / 2.0 + SLACK
+        }
         Mark::Rect { a, b, width, .. } => {
             // Hollow: only the border counts, so marks inside it stay reachable.
             let r = Rect::from_two_pos(*a, *b);
@@ -2121,7 +2289,9 @@ fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
             dist_to_polyline(p, &curve_points(*a, *b, *mid)) <= width / 2.0 + SLACK
         }
         Mark::Pen { points, width, .. } => dist_to_polyline(p, points) <= width / 2.0 + SLACK,
-        Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size).expand(3.0).contains(p),
+        Mark::Text { pos, text, size, style, .. } => {
+            text_bounds(ctx, *pos, text, *size, *style).expand(3.0).contains(p)
+        }
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
         Mark::Erase { .. } | Mark::EraseArea { .. } => false, // invisible: can't be grabbed
     }
@@ -2172,7 +2342,7 @@ fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
         Mark::Rect { a, b, width, .. } => Rect::from_two_pos(*a, *b).expand(width / 2.0),
         Mark::Line { a, b, mid, width, .. } => around(&curve_points(*a, *b, *mid), *width),
         Mark::Pen { points, width, .. } => around(points, *width),
-        Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size),
+        Mark::Text { pos, text, size, style, .. } => text_bounds(ctx, *pos, text, *size, *style),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b),
         Mark::Erase { points, width } => around(points, *width),
         Mark::EraseArea { a, b } => Rect::from_two_pos(*a, *b),
@@ -2199,8 +2369,13 @@ fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
             };
             p.image(tex, r, Rect::from_min_max(uv(r.min), uv(r.max)), Color32::WHITE);
         }
-        Mark::Rect { a, b, color, width } => {
-            p.rect_stroke(Rect::from_two_pos(*a, *b), 0.0, Stroke::new(*width, *color));
+        Mark::Rect { a, b, color, width, ellipse } => {
+            let r = Rect::from_two_pos(*a, *b);
+            if *ellipse {
+                p.add(egui::Shape::line(ellipse_points(r), Stroke::new(*width, *color)));
+            } else {
+                p.rect_stroke(r, 0.0, Stroke::new(*width, *color));
+            }
         }
         Mark::Line {
             a,
@@ -2233,14 +2408,24 @@ fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
             text,
             color,
             size,
+            style,
         } => {
-            p.text(
-                *pos,
-                Align2::LEFT_TOP,
-                text,
-                FontId::proportional(*size),
-                *color,
-            );
+            let font = FontId::proportional(*size);
+            let back = contrast(*color);
+            match style {
+                TextStyle::Plain => {}
+                TextStyle::Outline => {
+                    let o = outline_width(*size);
+                    for (dx, dy) in OUTLINE_DIRS {
+                        p.text(*pos + vec2(dx, dy) * o, Align2::LEFT_TOP, text, font.clone(), back);
+                    }
+                }
+                TextStyle::Box => {
+                    let r = text_rect(p.ctx(), *pos, text, *size).expand2(box_padding(*size));
+                    p.rect_filled(r, 0.0, back);
+                }
+            }
+            p.text(*pos, Align2::LEFT_TOP, text, font, *color);
         }
         Mark::Effect { a, b, .. } => {
             // Only shown while dragging; the real effect is in the pixels.
@@ -2344,6 +2529,7 @@ impl Editor {
             }
         }
         self.prev_shift = keys.shift;
+        self.shift_down = keys.shift;
 
         if typing {
             // While typing, keys go to the text box; Esc just finishes the text.
@@ -2728,6 +2914,7 @@ impl Editor {
 
             let mut eraser_btn: Option<Rect> = None;
             let mut color_btn: Option<Rect> = None;
+            let mut text_btn: Option<Rect> = None;
             let bar = egui::Area::new(egui::Id::new("pixtack-toolbar"))
                 .order(egui::Order::Foreground)
                 .pivot(pivot)
@@ -2738,9 +2925,10 @@ impl Editor {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             for (t, icon, tip) in [
                                 (Tool::Select, Icon::Move, "Move: drag the region"),
-                                (Tool::Rect, Icon::Rect, "Rectangle"),
-                                (Tool::Line, Icon::Line, "Line: drag the middle dot to bend"),
-                                (Tool::Arrow, Icon::Arrow, "Arrow: drag the middle dot to bend"),
+                                (Tool::Rect, Icon::Rect, "Rectangle (Shift: square)"),
+                                (Tool::Ellipse, Icon::Ellipse, "Ellipse (Shift: circle)"),
+                                (Tool::Line, Icon::Line, "Line: drag the middle dot to bend (Shift: straight)"),
+                                (Tool::Arrow, Icon::Arrow, "Arrow: drag the middle dot to bend (Shift: straight)"),
                                 (Tool::Pen, Icon::Pen, "Pen"),
                                 (Tool::Marker, Icon::Marker, "Marker (highlighter)"),
                                 (
@@ -2756,6 +2944,9 @@ impl Editor {
                                 let resp = icon_toggle(ui, icon, tip, self.tool == t);
                                 if t == Tool::Eraser {
                                     eraser_btn = Some(resp.rect);
+                                }
+                                if t == Tool::Text {
+                                    text_btn = Some(resp.rect);
                                 }
                                 if resp.clicked() {
                                     self.commit_text();
@@ -2821,6 +3012,39 @@ impl Editor {
                                 let area_tip = "Area: drag a rectangle, everything inside is erased";
                                 if icon_toggle(ui, Icon::EraseArea, area_tip, area).clicked() {
                                     self.eraser_area = true;
+                                }
+                            });
+                        });
+                    });
+            }
+
+            // ---- text styles: under the Text button, with the Text tool or a text picked ----
+            let picked_text = self
+                .picked
+                .is_some_and(|i| matches!(self.marks.get(i), Some(Mark::Text { .. })));
+            if let (true, Some(btn)) = (self.tool == Tool::Text || picked_text, text_btn) {
+                let bar = bar.response.rect;
+                let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
+                    (Align2::CENTER_TOP, pos2(btn.center().x, bar.max.y + 4.0))
+                } else {
+                    (Align2::CENTER_BOTTOM, pos2(btn.center().x, bar.min.y - 4.0))
+                };
+                egui::Area::new(egui::Id::new("pixtack-text-options"))
+                    .order(egui::Order::Foreground)
+                    .pivot(pivot)
+                    .fixed_pos(at)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (style, icon, tip) in [
+                                    (TextStyle::Plain, Icon::TextPlain, "Plain text"),
+                                    (TextStyle::Outline, Icon::TextOutline, "Outlined text"),
+                                    (TextStyle::Box, Icon::TextBox, "Text on a box"),
+                                ] {
+                                    if icon_toggle(ui, icon, tip, self.text_style == style).clicked() {
+                                        self.set_text_style(style);
+                                    }
                                 }
                             });
                         });
@@ -2919,6 +3143,7 @@ const ICON_BTN: f32 = 32.0;
 enum Icon {
     Move,
     Rect,
+    Ellipse,
     Line,
     Arrow,
     Pen,
@@ -2927,6 +3152,9 @@ enum Icon {
     EraseBrush,
     EraseArea,
     Text,
+    TextPlain,
+    TextOutline,
+    TextBox,
     Mosaic,
     Blur,
     Undo,
@@ -2944,7 +3172,6 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
     icon_toggle(ui, icon, tip, false)
 }
 
-/// Like `icon_button`, highlighted while `selected` (the active tool).
 /// The palette's preset colours, two rows of five.
 const PRESET_COLORS: [(&str, [u8; 3]); 10] = [
     ("Red", [255, 40, 40]),
@@ -3005,6 +3232,7 @@ fn swatch(ui: &mut egui::Ui, color: Color32, current: bool, tip: &str) -> egui::
     resp
 }
 
+/// Like `icon_button`, highlighted while `selected` (the active tool).
 fn icon_toggle(ui: &mut egui::Ui, icon: Icon, tip: &str, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ICON_BTN, ICON_BTN), egui::Sense::click());
     let resp = resp.on_hover_text(tip);
@@ -3052,6 +3280,12 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         Icon::Rect => {
             p.rect_stroke(Rect::from_center_size(c, vec2(16.0, 12.0)), 1.5, s);
         }
+        Icon::Ellipse => {
+            p.add(egui::Shape::closed_line(
+                ellipse_points(Rect::from_center_size(c, vec2(17.0, 13.0))),
+                s,
+            ));
+        }
         Icon::Line => line(vec![pt(-7.0, 7.0), pt(7.0, -7.0)]),
         Icon::Arrow => {
             line(vec![pt(-7.0, 7.0), pt(7.0, -7.0)]);
@@ -3075,6 +3309,20 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Text => {
             p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(19.0), s.color);
+        }
+        Icon::TextPlain => {
+            p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(18.0), s.color);
+        }
+        Icon::TextOutline => {
+            let f = FontId::proportional(18.0);
+            for (dx, dy) in OUTLINE_DIRS {
+                p.text(c + vec2(dx, dy) * 1.3, Align2::CENTER_CENTER, "A", f.clone(), s.color);
+            }
+            p.text(c, Align2::CENTER_CENTER, "A", f, Color32::WHITE);
+        }
+        Icon::TextBox => {
+            p.rect_filled(Rect::from_center_size(c, vec2(18.0, 18.0)), 3.0, s.color);
+            p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(15.0), Color32::WHITE);
         }
         Icon::EraseBrush => {
             // A dot: the round brush.
@@ -3228,7 +3476,7 @@ mod tests {
     #[test]
     fn rectangles_are_hit_on_the_border_only() {
         let ctx = ctx();
-        let r = Mark::Rect { a: pos2(0.0, 0.0), b: pos2(100.0, 80.0), color: Color32::RED, width: 3.0 };
+        let r = Mark::Rect { a: pos2(0.0, 0.0), b: pos2(100.0, 80.0), color: Color32::RED, width: 3.0, ellipse: false };
         assert!(mark_hit(&ctx, &r, pos2(0.0, 40.0)));
         assert!(mark_hit(&ctx, &r, pos2(50.0, 82.0)));
         assert!(!mark_hit(&ctx, &r, pos2(50.0, 40.0)));
@@ -3237,7 +3485,7 @@ mod tests {
     #[test]
     fn text_is_hit_inside_its_box() {
         let ctx = ctx();
-        let t = Mark::Text { pos: pos2(10.0, 10.0), text: "Hello".into(), color: Color32::RED, size: 20.0 };
+        let t = Mark::Text { pos: pos2(10.0, 10.0), text: "Hello".into(), color: Color32::RED, size: 20.0, style: TextStyle::Plain };
         assert!(mark_hit(&ctx, &t, pos2(20.0, 20.0)));
         assert!(!mark_hit(&ctx, &t, pos2(200.0, 20.0)));
         let r = mark_bounds(&ctx, &t);
@@ -3437,6 +3685,106 @@ mod tests {
         ed.tool = Tool::Rect;
         drive(&mut ed, ctx, vec![]);
         ed
+    }
+
+    #[test]
+    fn shift_makes_squares_and_45_degree_lines_inside_the_selection() {
+        let sel = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        let a = pos2(10.0, 10.0);
+        assert_eq!(constrain(a, pos2(40.0, 25.0), true, sel), pos2(40.0, 40.0));
+        // Up-left past the selection's edge: a smaller square that fits.
+        assert_eq!(constrain(a, pos2(5.0, 30.0), true, sel), pos2(0.0, 20.0));
+        // Too big for the selection: shrinks but stays square.
+        let q = constrain(a, pos2(95.0, 200.0), true, sel);
+        assert!((q.x - q.y).abs() < 0.01 && q.y <= 100.0);
+        // Lines snap to the nearest 45°.
+        let h = constrain(a, pos2(60.0, 14.0), false, sel);
+        assert!((h.y - 10.0).abs() < 0.01, "almost flat → flat: {h:?}");
+        let d = constrain(a, pos2(50.0, 46.0), false, sel);
+        assert!(((d.x - a.x) - (d.y - a.y)).abs() < 0.01, "near diagonal → 45°: {d:?}");
+    }
+
+    #[test]
+    fn shift_drag_draws_a_circle() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        ed.tool = Tool::Ellipse;
+        let sel = ed.selection.unwrap();
+        ed.current = ed.new_mark(pos2(150.0, 150.0));
+        ed.drag = Drag::Draw;
+        ed.shift_down = true;
+        ed.continue_drag(pos2(230.0, 190.0), sel);
+        let Some(Mark::Rect { a, b, ellipse: true, .. }) = ed.current else { panic!("no ellipse") };
+        assert_eq!((b - a).x, (b - a).y);
+    }
+
+    /// The exported ellipse is an outline: on the curve, not in the middle or corners.
+    #[test]
+    fn ellipse_exports_its_outline_and_is_picked_by_it() {
+        let ctx = ctx();
+        let mut ed = editor();
+        ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+        let m = Mark::Rect {
+            a: pos2(20.0, 20.0),
+            b: pos2(180.0, 80.0),
+            color: Color32::from_rgb(255, 0, 0),
+            width: 3.0,
+            ellipse: true,
+        };
+        assert!(mark_hit(&ctx, &m, pos2(20.0, 50.0)), "left edge of the curve");
+        assert!(!mark_hit(&ctx, &m, pos2(100.0, 50.0)), "centre");
+        assert!(!mark_hit(&ctx, &m, pos2(22.0, 22.0)), "bounding-box corner");
+        ed.push_mark(m);
+        let out = ed.render();
+        assert_eq!(pixel(&out, 20, 50), [255, 0, 0, 255]);
+        assert_eq!(pixel(&out, 100, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&out, 100, 50), [255, 255, 255, 255]);
+        assert_eq!(pixel(&out, 22, 22), [255, 255, 255, 255]);
+    }
+
+    /// Outline and Box add the contrasting colour (black for yellow text on white).
+    #[test]
+    fn text_styles_export_outline_and_box() {
+        let black_pixels = |style| {
+            let mut ed = editor();
+            ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+            ed.push_mark(Mark::Text {
+                pos: pos2(30.0, 30.0),
+                text: "Hi".into(),
+                color: Color32::from_rgb(255, 220, 0),
+                size: 30.0,
+                style,
+            });
+            let out = ed.render();
+            let black = out.rgba.chunks(4).filter(|p| p[0] < 40 && p[1] < 40 && p[2] < 40).count();
+            (black, pixel(&out, 30 - 4, 32))
+        };
+        let (plain, _) = black_pixels(TextStyle::Plain);
+        let (outline, beside_outline) = black_pixels(TextStyle::Outline);
+        let (boxed, in_padding) = black_pixels(TextStyle::Box);
+        assert_eq!(plain, 0);
+        assert!(outline > 50, "outline drew {outline} black pixels");
+        assert_eq!(beside_outline, [255, 255, 255, 255], "outline hugs the letters");
+        assert!(boxed > outline, "box fills behind the text");
+        assert_eq!(in_padding, [0, 0, 0, 255], "the box reaches into the padding");
+    }
+
+    #[test]
+    fn text_style_applies_to_the_picked_text_with_undo() {
+        let mut ed = editor();
+        ed.push_mark(Mark::Text {
+            pos: pos2(5.0, 5.0),
+            text: "a".into(),
+            color: Color32::RED,
+            size: 20.0,
+            style: TextStyle::Plain,
+        });
+        ed.picked = Some(0);
+        ed.set_text_style(TextStyle::Box);
+        assert!(matches!(ed.marks[0], Mark::Text { style: TextStyle::Box, .. }));
+        assert_eq!(ed.text_style, TextStyle::Box, "new text uses it too");
+        ed.undo();
+        assert!(matches!(ed.marks[0], Mark::Text { style: TextStyle::Plain, .. }));
     }
 
     /// Clicking a preset in the open palette sets the colour (also on the picked
@@ -3751,7 +4099,7 @@ mod tests {
     #[test]
     fn reediting_text_is_one_undo_step() {
         let mut ed = editor();
-        ed.push_mark(Mark::Text { pos: pos2(5.0, 5.0), text: "old".into(), color: Color32::BLUE, size: 22.0 });
+        ed.push_mark(Mark::Text { pos: pos2(5.0, 5.0), text: "old".into(), color: Color32::BLUE, size: 22.0, style: TextStyle::Plain });
         ed.reedit_text(0);
         assert!(ed.marks.is_empty());
         assert_eq!(ed.color, Color32::BLUE);

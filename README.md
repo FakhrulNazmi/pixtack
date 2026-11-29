@@ -61,12 +61,14 @@ icon to see its name and shortcut.
 | Move region | **Move** tool (default), drag inside |
 | Nudge region | arrow keys = 1 px, Shift+arrows = 10 px |
 | Resize by pixel | Ctrl+arrows (Shift for 10 px) |
-| Shapes | Rect / Line / Arrow / Pen / Marker, drag inside the region |
+| Shapes | Rect / Ellipse / Line / Arrow / Pen / Marker, drag inside the region |
+| Squares, circles, straight lines | hold **Shift** while drawing a rectangle, ellipse, line or arrow (lines snap to 45°) |
 | Bend a line or arrow | drag the white dot in its middle |
 | Move a mark | drag it (works with any tool; a dashed box shows what's under the mouse) |
 | Delete / nudge a mark | click it, then Delete (or Backspace) / arrow keys |
 | Edit existing text | **Text** tool, click the text |
 | Text | **Text** tool, click and type; Enter = new line, Esc or click away to finish |
+| Text style | the small bar under **Text**: plain, outlined, or on a box, so text stays readable on busy screenshots. Also changes the selected text |
 | Hide info | **Mosaic** or **Blur**, drag over the area (slider = strength) |
 | Erase | **Eraser**, then pick a mode in the small bar under it: **Brush** (dot icon: drag over things; the circle shows its size, wheel = size) or **Area** (rectangle icon: drag a rectangle; everything inside goes). Wipes drawings and parts of mosaic/blur, back to the original screenshot. Only affects what was drawn before it; undo brings it back |
 | Change size | mouse wheel (thickness, text size, eraser size, or mosaic/blur strength), also right after drawing |
