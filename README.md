@@ -125,15 +125,34 @@ the **mouse wheel scrolls** it and **Ctrl + wheel** changes the tool size.
 Pins whatever is on the clipboard: an image as is, a color code (`#FF5733`,
 `rgb(255, 87, 51)`) as a swatch, any other text as a small note.
 
+## Download
+
+Ready-made builds are on the [Releases page](https://github.com/FakhrulNazmi/pixtack/releases):
+download `pixtack-<version>-windows-x64.zip`, unzip, and run `pixtack.exe`. Nothing to
+install. `HOW-TO-TEST.txt` in the zip explains the basics.
+
+## Making a release
+
+1. Set `version` in `Cargo.toml` and add a `## <version>` section to
+   [CHANGELOG.md](CHANGELOG.md) (it becomes the release notes).
+2. Commit, then tag and push the tag: `git tag v0.1.0` and `git push origin v0.1.0`.
+3. GitHub Actions (`.github/workflows/release.yml`) checks that the tag matches the
+   version, runs the tests, builds, and publishes a Release with the zip (exe,
+   HOW-TO-TEST, LICENSE, THIRD-PARTY.md) and its SHA-256 checksum.
+
+Tags with a dash (`v0.2.0-rc.1`) become pre-releases, for trying things out.
+
+The app icon is drawn in `src/icon.rs`. After changing it, regenerate
+`assets/pixtack.ico` with `cargo test --bin pixtack write_app_icon -- --ignored` (a
+test fails if the file and the code differ).
+
 ## Sharing a test build
 
-To let someone test Pixtack without GitHub or Rust:
-
-1. `cargo build --release`
-2. Zip `target/release/pixtack.exe` together with `dist/HOW-TO-TEST.txt`, `LICENSE` and
-   `THIRD-PARTY.md`, and send the zip (email, Google Drive, WhatsApp, USB stick...). The exe is a single file, about 5 MB,
-   with nothing to install.
-3. The tester unzips it, double-clicks `pixtack.exe`, and follows the text file.
+To send someone a build without a release, zip `target/release/pixtack.exe` with
+`dist/HOW-TO-TEST.txt`, `LICENSE` and `THIRD-PARTY.md` (after `cargo build --release`)
+and send the zip (Google Drive, WhatsApp, USB stick...). The exe is a single file,
+about 5.7 MB. The tester unzips it, double-clicks `pixtack.exe`, and follows the text
+file.
 
 Things testers may run into:
 - **SmartScreen** ("Windows protected your PC"): More info → Run anyway. This shows for
