@@ -4,7 +4,7 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 0.1.2
 
 - The color button opens a palette: 10 common colors (red, orange, yellow, green,
   blue, purple, pink, black, grey, white) in one click, your last 3 custom colors,
