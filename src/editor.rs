@@ -464,11 +464,36 @@ static PIN_REQUEST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 /// Daemon side: ask the open editor to pin its selection.
 pub fn request_pin() {
     #[cfg(windows)]
+    set_event(PIN_EVENT);
+}
+
+/// Editor side: has the daemon asked us to pin since the last check?
+#[cfg(windows)]
+fn pin_requested() -> bool {
+    PIN_REQUEST.get().is_some_and(|&h| event_fired(h))
+}
+
+/// A named auto-reset event: each `set_event` is seen by one `event_fired`.
+#[cfg(windows)]
+fn create_event(name: &str) -> usize {
     unsafe {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent};
-        const EVENT_MODIFY_STATE: u32 = 0x0002;
-        let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(PIN_EVENT).as_ptr());
+        windows_sys::Win32::System::Threading::CreateEventW(
+            std::ptr::null(),
+            0,
+            0,
+            wide(name).as_ptr(),
+        ) as usize
+    }
+}
+
+/// Set the named event, if some process created it.
+#[cfg(windows)]
+fn set_event(name: &str) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent};
+    const EVENT_MODIFY_STATE: u32 = 0x0002;
+    unsafe {
+        let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(name).as_ptr());
         if !h.is_null() {
             SetEvent(h);
             CloseHandle(h);
@@ -476,14 +501,12 @@ pub fn request_pin() {
     }
 }
 
-/// Editor side: has the daemon asked us to pin since the last check?
+/// Was the event set since the last check? (Checking resets it.)
 #[cfg(windows)]
-fn pin_requested() -> bool {
+fn event_fired(h: usize) -> bool {
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
-    PIN_REQUEST
-        .get()
-        .is_some_and(|&h| unsafe { WaitForSingleObject(h as _, 0) } == WAIT_OBJECT_0)
+    unsafe { WaitForSingleObject(h as _, 0) == WAIT_OBJECT_0 }
 }
 
 /// Is an editor open in any pixtack process? (Lets the daemon leave the pin key to it.)
@@ -518,14 +541,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
     };
     // Auto-reset: each request is seen once.
     #[cfg(windows)]
-    PIN_REQUEST.get_or_init(|| unsafe {
-        windows_sys::Win32::System::Threading::CreateEventW(
-            std::ptr::null(),
-            0,
-            0,
-            wide(PIN_EVENT).as_ptr(),
-        ) as usize
-    });
+    PIN_REQUEST.get_or_init(|| create_event(PIN_EVENT));
     let outcome: Outcome = Arc::new(Mutex::new(None));
     let settings = Settings::load();
     let app_settings = settings.clone();
@@ -3144,22 +3160,18 @@ mod tests {
     }
 
     /// The daemon's "pin now" signal reaches an open editor exactly once.
+    /// Uses its own event: the real one is checked by the other editor tests
+    /// running in parallel (every frame), and by any Pixtack editor that's open.
     #[cfg(windows)]
     #[test]
     fn pin_request_signal_is_seen_once() {
-        PIN_REQUEST.get_or_init(|| unsafe {
-            windows_sys::Win32::System::Threading::CreateEventW(
-                std::ptr::null(),
-                0,
-                0,
-                wide(PIN_EVENT).as_ptr(),
-            ) as usize
-        });
-        while pin_requested() {} // clear anything left over
-        assert!(!pin_requested());
-        request_pin();
-        assert!(pin_requested());
-        assert!(!pin_requested(), "auto-reset: one request, one pin");
+        let name = format!(r"Local\pixtack-test-pin-{}", std::process::id());
+        let h = create_event(&name);
+        assert!(h != 0);
+        assert!(!event_fired(h));
+        set_event(&name);
+        assert!(event_fired(h));
+        assert!(!event_fired(h), "auto-reset: one request, one pin");
     }
 
     #[test]
