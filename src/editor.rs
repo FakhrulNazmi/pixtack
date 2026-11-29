@@ -27,10 +27,14 @@ enum Tool {
     Arrow,
     Pen,
     Marker,
+    Eraser,
     Text,
     Mosaic,
     Blur,
 }
+
+/// The eraser's brush is this many times the size setting (1–12 → 4–48 pt).
+const ERASER_SCALE: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Effect {
@@ -73,6 +77,12 @@ enum Mark {
         b: Pos2,
         kind: Effect,
         strength: f32,
+    },
+    /// An eraser stroke: wipes out the marks drawn before it, showing the
+    /// screenshot underneath (mosaic/blur included, so those stay).
+    Erase {
+        points: Vec<Pos2>,
+        width: f32,
     },
 }
 
@@ -597,6 +607,7 @@ impl Editor {
                 *width = if color.a() < 255 { w * 4.0 } else { w }
             }
             Some(Mark::Effect { kind, strength, .. }) => *strength = effect_strength(*kind, w),
+            Some(Mark::Erase { width, .. }) => *width = w * ERASER_SCALE,
             _ => {}
         }
     }
@@ -610,6 +621,7 @@ impl Editor {
         let (diameter, label) = match self.tool {
             Tool::Text => (self.text_size(), format!("{:.0} pt", self.text_size())),
             Tool::Marker => (self.width * 4.0, format!("{:.1}", self.width)),
+            Tool::Eraser => (self.width * ERASER_SCALE, format!("{:.1}", self.width)),
             Tool::Mosaic | Tool::Blur => (
                 self.width * 2.0 + 6.0,
                 format!("strength {:.1}", self.width),
@@ -617,7 +629,7 @@ impl Editor {
             _ => (self.width, format!("{:.1}", self.width)),
         };
         let c = hover + vec2(diameter / 2.0 + 22.0, -diameter / 2.0 - 14.0);
-        let dot = if matches!(self.tool, Tool::Mosaic | Tool::Blur | Tool::Text) {
+        let dot = if matches!(self.tool, Tool::Mosaic | Tool::Blur | Tool::Text | Tool::Eraser) {
             Color32::from_gray(230)
         } else {
             self.color
@@ -923,6 +935,7 @@ impl Editor {
                 }; // inverse of effect_strength
                 (w, self.color)
             }
+            Mark::Erase { width, .. } => (width / ERASER_SCALE, self.color),
         };
         self.width = width.clamp(1.0, 12.0);
         self.color = color;
@@ -967,6 +980,11 @@ impl Editor {
                 if size {
                     *strength = effect_strength(*kind, w);
                     self.effects_dirty = true;
+                }
+            }
+            Mark::Erase { width, .. } => {
+                if size {
+                    *width = w * ERASER_SCALE;
                 }
             }
         }
@@ -1119,6 +1137,10 @@ impl Editor {
                     width: width * 4.0,
                 }
             }
+            Tool::Eraser => Mark::Erase {
+                points: vec![p],
+                width: width * ERASER_SCALE,
+            },
             Tool::Mosaic => Mark::Effect {
                 a: p,
                 b: p,
@@ -1144,12 +1166,14 @@ impl Editor {
         if let Some(e) = grip_at(sel, o) {
             return Drag::Resize(e);
         }
-        if let Some(i) = self.bend_handle_at(o) {
+        // The eraser wipes over marks instead of grabbing them.
+        let grab = self.tool != Tool::Eraser;
+        if let Some(i) = self.bend_handle_at(o).filter(|_| grab) {
             self.snapshot();
             return Drag::Bend(i);
         }
-        // Pressing on an existing mark (with any tool) moves it.
-        if let Some(i) = self.hit_mark(ctx, o).filter(|_| sel.contains(o)) {
+        // Pressing on an existing mark (with any other tool) moves it.
+        if let Some(i) = self.hit_mark(ctx, o).filter(|_| grab && sel.contains(o)) {
             self.snapshot();
             self.pick(i);
             return Drag::MoveMark { index: i, last: o };
@@ -1230,7 +1254,7 @@ impl Editor {
                         *b = p;
                         *mid = a.lerp(p, 0.5); // straight while drawing
                     }
-                    Some(Mark::Pen { points, .. }) => {
+                    Some(Mark::Pen { points, .. }) | Some(Mark::Erase { points, .. }) => {
                         if points.last().map_or(true, |l| l.distance(p) > 1.0) {
                             points.push(p);
                         }
@@ -1258,8 +1282,10 @@ impl Editor {
                     _ => false,
                 };
                 if !tiny {
+                    // An eraser stroke can't be seen, so don't select it.
+                    let pickable = !matches!(m, Mark::Erase { .. });
                     self.push_mark(m);
-                    self.picked = Some(self.marks.len() - 1);
+                    self.picked = pickable.then(|| self.marks.len() - 1);
                 }
             }
         }
@@ -1277,6 +1303,9 @@ impl Editor {
         }
         if let Some(e) = grip_at(sel, hover) {
             return edge_cursor(e);
+        }
+        if self.tool == Tool::Eraser && sel.contains(hover) {
+            return CursorIcon::Crosshair; // plus the brush circle
         }
         if self.bend_handle_at(hover).is_some() {
             return CursorIcon::Grab;
@@ -1325,6 +1354,8 @@ impl Editor {
         let font = font_bytes.and_then(|b| ab_glyph::FontRef::try_from_slice(b).ok());
 
         let to_px = |p: Pos2| [(p.x - o.x) * s - x0 as f32, (p.y - o.y) * s - y0 as f32];
+        // What the eraser brings back: the screenshot with mosaic/blur, no marks.
+        let base = self.marks.iter().any(|m| matches!(m, Mark::Erase { .. })).then(|| out.clone());
         for mark in &self.marks {
             match mark {
                 Mark::Rect { a, b, color, width } => {
@@ -1399,6 +1430,12 @@ impl Editor {
                     }
                 }
                 Mark::Effect { .. } => {} // already baked into self.shot
+                Mark::Erase { points, width } => {
+                    let pts: Vec<[f32; 2]> = points.iter().copied().map(to_px).collect();
+                    if let Some(base) = &base {
+                        raster::restore_polyline(&mut out, base, &pts, width * s);
+                    }
+                }
             }
         }
         out
@@ -1508,7 +1545,9 @@ fn translate_mark(m: &mut Mark, d: Vec2) {
             *b += d;
             *mid += d;
         }
-        Mark::Pen { points, .. } => points.iter_mut().for_each(|p| *p += d),
+        Mark::Pen { points, .. } | Mark::Erase { points, .. } => {
+            points.iter_mut().for_each(|p| *p += d)
+        }
         Mark::Text { pos, .. } => *pos += d,
     }
 }
@@ -1556,7 +1595,42 @@ fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
         Mark::Pen { points, width, .. } => dist_to_polyline(p, points) <= width / 2.0 + SLACK,
         Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size).expand(3.0).contains(p),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
+        Mark::Erase { .. } => false, // invisible: can't be grabbed
     }
+}
+
+/// An eraser stroke as a textured mesh: the screenshot itself, drawn in the
+/// shape of a round brush following `points` (radius `r`).
+fn erase_mesh(points: &[Pos2], r: f32, (tex, full): Underlay) -> egui::Mesh {
+    let mut mesh = egui::Mesh::with_texture(tex);
+    let uv = |p: Pos2| pos2((p.x - full.min.x) / full.width(), (p.y - full.min.y) / full.height());
+    let mut fan = |pts: &[Pos2]| {
+        let base = mesh.vertices.len() as u32;
+        for &p in pts {
+            mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: Color32::WHITE });
+        }
+        for i in 1..pts.len() as u32 - 1 {
+            mesh.add_triangle(base, base + i, base + i + 1);
+        }
+    };
+    const SIDES: usize = 20;
+    for &c in points {
+        let dab: Vec<Pos2> = (0..SIDES)
+            .map(|k| {
+                let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+                c + vec2(a.cos(), a.sin()) * r
+            })
+            .collect();
+        fan(&dab);
+    }
+    for seg in points.windows(2) {
+        let d = seg[1] - seg[0];
+        if d.length() > 1e-3 {
+            let n = vec2(-d.y, d.x).normalized() * r;
+            fan(&[seg[0] + n, seg[1] + n, seg[1] - n, seg[0] - n]);
+        }
+    }
+    mesh
 }
 
 /// Bounding box of a mark, for the selection outline.
@@ -1572,11 +1646,18 @@ fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
         Mark::Pen { points, width, .. } => around(points, *width),
         Mark::Text { pos, text, size, .. } => text_rect(ctx, *pos, text, *size),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b),
+        Mark::Erase { points, width } => around(points, *width),
     }
 }
 
-fn paint_mark(p: &Painter, mark: &Mark) {
+/// The screenshot's texture and where it's drawn, so the eraser can paint it back.
+type Underlay = (egui::TextureId, Rect);
+
+fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
     match mark {
+        Mark::Erase { points, width } => {
+            p.add(erase_mesh(points, width / 2.0, under));
+        }
         Mark::Rect { a, b, color, width } => {
             p.rect_stroke(Rect::from_two_pos(*a, *b), 0.0, Stroke::new(*width, *color));
         }
@@ -1932,11 +2013,19 @@ impl eframe::App for Editor {
                 let clipped = painter.with_clip_rect(sel);
                 for m in &self.marks {
                     if !matches!(m, Mark::Effect { .. }) {
-                        paint_mark(&clipped, m);
+                        paint_mark(&clipped, m, (tex_id, full));
                     }
                 }
                 if let Some(m) = &self.current {
-                    paint_mark(&clipped, m);
+                    paint_mark(&clipped, m, (tex_id, full));
+                }
+                // The eraser's brush, so you see what it will wipe.
+                if let (true, Tool::Eraser, Some(h)) = (self.editing, self.tool, hover) {
+                    if sel.contains(h) && grip_at(sel, h).is_none() {
+                        let r = self.width * ERASER_SCALE / 2.0;
+                        painter.circle_stroke(h, r, Stroke::new(3.0_f32, Color32::from_black_alpha(140)));
+                        painter.circle_stroke(h, r, Stroke::new(1.2_f32, Color32::WHITE));
+                    }
                 }
 
                 // Dashed outline around the picked mark and the one under the mouse
@@ -2088,6 +2177,12 @@ impl eframe::App for Editor {
                                 (Tool::Arrow, Icon::Arrow, "Arrow: drag the middle dot to bend"),
                                 (Tool::Pen, Icon::Pen, "Pen"),
                                 (Tool::Marker, Icon::Marker, "Marker (highlighter)"),
+                                (
+                                    Tool::Eraser,
+                                    Icon::Eraser,
+                                    "Eraser: drag over drawings to wipe them away \
+                                     (mosaic/blur stay: click one and press Delete)",
+                                ),
                                 (Tool::Text, Icon::Text, "Text: click to type"),
                                 (Tool::Mosaic, Icon::Mosaic, "Mosaic: pixelate an area"),
                                 (Tool::Blur, Icon::Blur, "Blur an area"),
@@ -2204,6 +2299,7 @@ enum Icon {
     Arrow,
     Pen,
     Marker,
+    Eraser,
     Text,
     Mosaic,
     Blur,
@@ -2293,6 +2389,20 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Text => {
             p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(19.0), s.color);
+        }
+        Icon::Eraser => {
+            // A block eraser tilted 45°, its rubber end filled, resting on a line.
+            let (u, v) = (vec2(1.0, -1.0) * 0.7071, vec2(1.0, 1.0) * 0.7071);
+            let mid = pt(0.0, -1.0);
+            let corner = |a: f32, b: f32| mid + u * a + v * b;
+            let body = vec![corner(8.0, 4.0), corner(8.0, -4.0), corner(-8.0, -4.0), corner(-8.0, 4.0)];
+            p.add(egui::Shape::convex_polygon(
+                vec![corner(-1.0, 4.0), corner(-1.0, -4.0), corner(-8.0, -4.0), corner(-8.0, 4.0)],
+                s.color,
+                Stroke::NONE,
+            ));
+            p.add(egui::Shape::closed_line(body, s));
+            line(vec![pt(-2.0, 8.5), pt(8.5, 8.5)]);
         }
         Icon::Mosaic => {
             // 3x3 checker of solid and faded squares.
@@ -2450,6 +2560,49 @@ mod tests {
         assert_eq!(ed.hit_mark(&ctx, pos2(50.0, 50.0)), Some(1));
         assert_eq!(ed.hit_mark(&ctx, pos2(10.0, 50.0)), Some(0));
         assert_eq!(ed.hit_mark(&ctx, pos2(10.0, 10.0)), None);
+    }
+
+    #[test]
+    fn eraser_wipes_only_earlier_marks_and_undo_brings_them_back() {
+        let mut ed = editor();
+        ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+        let pen = |a: Pos2, b: Pos2, color: Color32| Mark::Pen { points: vec![a, b], color, width: 6.0 };
+        ed.push_mark(pen(pos2(10.0, 50.0), pos2(190.0, 50.0), Color32::RED));
+        ed.push_mark(Mark::Erase { points: vec![pos2(100.0, 10.0), pos2(100.0, 90.0)], width: 20.0 });
+        // Drawn after the eraser stroke, so it stays.
+        ed.push_mark(pen(pos2(90.0, 30.0), pos2(110.0, 30.0), Color32::BLUE));
+
+        let px = |out: &Shot, x: u32, y: u32| {
+            let i = ((y * out.width + x) * 4) as usize;
+            [out.rgba[i], out.rgba[i + 1], out.rgba[i + 2]]
+        };
+        let out = ed.render();
+        assert_eq!(px(&out, 100, 50), [255, 255, 255], "erased back to the screenshot");
+        assert_eq!(px(&out, 40, 50), [255, 0, 0], "the rest of the line stays");
+        assert_eq!(px(&out, 100, 30), [0, 0, 255], "later marks aren't erased");
+
+        ed.undo(); // the blue line
+        ed.undo(); // the eraser stroke
+        assert_eq!(px(&ed.render(), 100, 50), [255, 0, 0]);
+    }
+
+    #[test]
+    fn eraser_draws_over_marks_instead_of_grabbing_them() {
+        let ctx = ctx();
+        let mut ed = editor();
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        ed.push_mark(line(pos2(10.0, 10.0), pos2(110.0, 10.0)));
+        ed.tool = Tool::Eraser;
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(60.0, 10.0));
+        assert!(matches!(ed.drag, Drag::Draw));
+        ed.continue_drag(pos2(80.0, 12.0), sel);
+        ed.end_drag();
+        assert_eq!(ed.marks.len(), 2);
+        assert!(matches!(&ed.marks[1], Mark::Erase { points, .. } if points.len() == 2));
+        assert!(matches!(ed.marks[0], Mark::Line { a, .. } if a == pos2(10.0, 10.0)), "not moved");
+        assert_eq!(ed.picked, None, "an eraser stroke isn't selected");
+        assert!(!mark_hit(&ctx, &ed.marks[1], pos2(70.0, 11.0)));
     }
 
     #[test]

@@ -7,7 +7,35 @@ use crate::output::Shot;
 /// and straight-alpha RGBA color. Each pixel is blended at most once, so
 /// semi-transparent strokes (the marker) stay even.
 pub fn stroke_polyline(shot: &mut Shot, pts: &[[f32; 2]], width: f32, color: [u8; 4]) {
-    if pts.is_empty() || shot.width == 0 || shot.height == 0 {
+    let alpha = color[3] as f32 / 255.0;
+    let rgba = &mut shot.rgba;
+    for_each_stroke_pixel(shot.width, shot.height, pts, width, |i| {
+        for c in 0..3 {
+            let dst = rgba[i + c] as f32;
+            rgba[i + c] = (color[c] as f32 * alpha + dst * (1.0 - alpha) + 0.5) as u8;
+        }
+        rgba[i + 3] = 255;
+    });
+}
+
+/// The eraser: put `base`'s pixels (same size as `shot`) back along the stroke.
+pub fn restore_polyline(shot: &mut Shot, base: &Shot, pts: &[[f32; 2]], width: f32) {
+    debug_assert_eq!((shot.width, shot.height), (base.width, base.height));
+    let rgba = &mut shot.rgba;
+    for_each_stroke_pixel(shot.width, shot.height, pts, width, |i| {
+        rgba[i..i + 4].copy_from_slice(&base.rgba[i..i + 4]);
+    });
+}
+
+/// Call `f` once with the byte index of every pixel the stroke covers.
+fn for_each_stroke_pixel(
+    width_px: u32,
+    height_px: u32,
+    pts: &[[f32; 2]],
+    width: f32,
+    mut f: impl FnMut(usize),
+) {
+    if pts.is_empty() || width_px == 0 || height_px == 0 {
         return;
     }
     let r = (width / 2.0).max(0.5);
@@ -21,8 +49,8 @@ pub fn stroke_polyline(shot: &mut Shot, pts: &[[f32; 2]], width: f32, color: [u8
     }
     let x0 = ((minx - r).floor() as i32).max(0);
     let y0 = ((miny - r).floor() as i32).max(0);
-    let x1 = ((maxx + r).ceil() as i32).min(shot.width as i32 - 1);
-    let y1 = ((maxy + r).ceil() as i32).min(shot.height as i32 - 1);
+    let x1 = ((maxx + r).ceil() as i32).min(width_px as i32 - 1);
+    let y1 = ((maxy + r).ceil() as i32).min(height_px as i32 - 1);
     if x1 < x0 || y1 < y0 {
         return;
     }
@@ -61,20 +89,12 @@ pub fn stroke_polyline(shot: &mut Shot, pts: &[[f32; 2]], width: f32, color: [u8
         }
     }
 
-    let alpha = color[3] as f32 / 255.0;
     for my in 0..mh {
         for mx in 0..mw {
-            if !mask[my * mw + mx] {
-                continue;
+            if mask[my * mw + mx] {
+                let (x, y) = (x0 as usize + mx, y0 as usize + my);
+                f((y * width_px as usize + x) * 4);
             }
-            let x = x0 as usize + mx;
-            let y = y0 as usize + my;
-            let i = (y * shot.width as usize + x) * 4;
-            for c in 0..3 {
-                let dst = shot.rgba[i + c] as f32;
-                shot.rgba[i + c] = (color[c] as f32 * alpha + dst * (1.0 - alpha) + 0.5) as u8;
-            }
-            shot.rgba[i + 3] = 255;
         }
     }
 }
@@ -377,6 +397,27 @@ pub fn text_note(text: &str) -> Shot {
         draw_text(&mut shot, font, &lines.join("\n"), PAD, PAD, PX, INK);
         shot
     })
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[test]
+    fn restore_puts_base_pixels_back_along_the_stroke_only() {
+        let solid = |rgb: [u8; 3]| Shot {
+            width: 40,
+            height: 20,
+            rgba: [rgb[0], rgb[1], rgb[2], 255].repeat(40 * 20),
+        };
+        let base = solid([10, 20, 30]);
+        let mut shot = solid([200, 0, 0]);
+        restore_polyline(&mut shot, &base, &[[10.0, 10.0], [30.0, 10.0]], 6.0);
+        let at = |x: usize, y: usize| &shot.rgba[(y * 40 + x) * 4..(y * 40 + x) * 4 + 4];
+        assert_eq!(at(20, 10), &[10, 20, 30, 255]);
+        assert_eq!(at(20, 2), &[200, 0, 0, 255]);
+        assert_eq!(at(2, 10), &[200, 0, 0, 255]);
+    }
 }
 
 #[cfg(test)]
