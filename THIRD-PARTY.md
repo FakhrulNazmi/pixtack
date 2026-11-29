@@ -16,6 +16,11 @@ They are separate works and stay under their own licences:
 - **Noto Emoji**: SIL Open Font License 1.1
 - **emoji-icon-font**: SIL Open Font License 1.1 / MIT
 
+## JPEG
+
+Saving JPG files uses the `jpeg-encoder` crate, which is partly under the IJG licence:
+this software is based in part on the work of the Independent JPEG Group.
+
 ## Icons
 
 The app icon and the Pin button use the "pin-angle-fill" icon from
