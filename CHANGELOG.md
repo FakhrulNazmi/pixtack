@@ -4,6 +4,13 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## 0.1.1
+
+- Pins and the scrolling-capture panel no longer get their own taskbar buttons.
+- The editor uses less memory: it keeps one copy of the screenshot instead of two
+  (163 MB → 150 MB with a 1080p screen), and mosaic/blur redraw only the area that
+  changed, so dragging them is lighter.
+
 ## 0.1.0
 
 The first release.

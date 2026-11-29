@@ -1,6 +1,6 @@
 [package]
 name = "pixtack"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Screenshot, mark up and pin images on top of your screen. Small, fast and free."
 license = "GPL-3.0-or-later"
