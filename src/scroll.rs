@@ -266,6 +266,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pixtack – scrolling capture")
+            .with_icon(crate::icon::window_icon())
             .with_decorations(false)
             .with_resizable(false)
             .with_window_level(egui::WindowLevel::AlwaysOnTop)

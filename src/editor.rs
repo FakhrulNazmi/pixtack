@@ -358,6 +358,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pixtack")
+            .with_icon(crate::icon::window_icon())
             // Cover the captured monitor exactly. `with_fullscreen(true)` is not
             // applied at creation on Windows, which left a small 400x300 window.
             .with_inner_size(cap.size)
@@ -2337,10 +2338,23 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             line(vec![pt(-3.0, 1.0), pt(0.0, 4.0), pt(3.0, 1.0)]);
         }
         Icon::Pin => {
-            // Push pin: round head, cross bar, needle.
-            p.circle_stroke(pt(0.0, -4.5), 3.5, s);
-            line(vec![pt(-6.0, 0.5), pt(6.0, 0.5)]);
-            line(vec![pt(0.0, 0.5), pt(0.0, 8.5)]);
+            // The app icon's pin (a filled shape egui can't draw itself): a
+            // white texture per screen scale, tinted with the icon color.
+            const SIZE: f32 = 19.0;
+            let ctx = p.ctx();
+            let px = (SIZE * ctx.pixels_per_point()).round() as u32;
+            let id = egui::Id::new(("pixtack-pin-icon", px));
+            let tex = ctx.data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
+                let t = ctx.load_texture(
+                    "pin-icon",
+                    crate::icon::pin_image(px),
+                    egui::TextureOptions::LINEAR,
+                );
+                ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+                t
+            });
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(tex.id(), Rect::from_center_size(c, vec2(SIZE, SIZE)), uv, s.color);
         }
         Icon::Save => {
             // Down arrow into a tray.

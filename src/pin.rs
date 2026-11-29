@@ -56,6 +56,7 @@ pub fn run_from_clipboard() -> Result<()> {
 fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Pixtack – pinned")
+        .with_icon(crate::icon::window_icon())
         .with_decorations(false)
         .with_resizable(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)

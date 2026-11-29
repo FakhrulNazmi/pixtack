@@ -3,6 +3,7 @@
 
 mod editor;
 mod hotkey;
+mod icon;
 mod ocr;
 mod output;
 mod pin;

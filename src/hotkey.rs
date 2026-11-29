@@ -187,29 +187,9 @@ pub fn run() -> Result<()> {
     }
 }
 
-/// The tray icon, drawn in code: a blue rounded square with white crop corners.
+/// The tray icon: the app icon (white pin on a blue square), see `icon.rs`.
 #[cfg(windows)]
 fn tray_image() -> Result<tray_icon::Icon> {
-    const N: i32 = 32;
-    let mut rgba = vec![0u8; (N * N * 4) as usize];
-    let radius = 7;
-    for y in 0..N {
-        for x in 0..N {
-            // Distance outside the rounded corner, if in a corner zone.
-            let cx = x.clamp(radius, N - 1 - radius);
-            let cy = y.clamp(radius, N - 1 - radius);
-            let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
-            if (dx * dx + dy * dy).sqrt() > radius as f32 {
-                continue; // transparent
-            }
-            // Crop marks: an L in each corner, inset 7px, 3px thick, 8px long.
-            let (ix, iy) = (x.min(N - 1 - x), y.min(N - 1 - y));
-            let in_l = (7..15).contains(&ix) && (7..10).contains(&iy)
-                || (7..10).contains(&ix) && (7..15).contains(&iy);
-            let c = if in_l { [255, 255, 255] } else { [0, 174, 255] };
-            let i = ((y * N + x) * 4) as usize;
-            rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-        }
-    }
-    Ok(tray_icon::Icon::from_rgba(rgba, N as u32, N as u32)?)
+    const N: u32 = 32;
+    Ok(tray_icon::Icon::from_rgba(crate::icon::app_rgba(N), N, N)?)
 }
