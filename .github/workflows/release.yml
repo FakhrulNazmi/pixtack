@@ -54,7 +54,8 @@ jobs:
           Copy-Item target/release/pixtack.exe, dist/HOW-TO-TEST.txt, LICENSE, THIRD-PARTY.md $name
           Compress-Archive -Path "$name/*" -DestinationPath "$name.zip"
           $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          # LF line ending, so `sha256sum -c` works on Linux/macOS too.
+          [IO.File]::WriteAllText("$PWD/$name.zip.sha256", "$hash  $name.zip`n")
           "name=$name" >> $env:GITHUB_OUTPUT
 
       - name: Publish the release
