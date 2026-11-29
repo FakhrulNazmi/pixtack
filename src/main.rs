@@ -1,6 +1,9 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// Plain index loops and chunks_exact(4) over RGBA pixels read better here.
+#![allow(clippy::needless_range_loop, clippy::chunks_exact_to_as_chunks)]
+
 mod editor;
 mod hotkey;
 mod icon;

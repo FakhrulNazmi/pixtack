@@ -1,5 +1,5 @@
 //! The full-screen capture overlay: select a region, adjust it, annotate,
-//! then copy / save / pin. Mirrors Snipaste's F1 flow.
+//! then copy / save / pin.
 
 use crate::output::{self, Shot};
 use crate::raster;
@@ -1031,7 +1031,7 @@ impl Editor {
         }
     }
 
-    /// Snipaste-style magnifier: zoomed pixels, position and color.
+    /// The magnifier next to the cursor: zoomed pixels, position and color.
     fn draw_magnifier(&self, ctx: &egui::Context, tex_id: egui::TextureId, hover: Pos2) {
         const N: i64 = 15; // pixels across (odd, so there's a centre pixel)
         const CELL: f32 = 8.0;
@@ -1563,10 +1563,10 @@ impl Editor {
                         *b = p;
                         *mid = a.lerp(p, 0.5); // straight while drawing
                     }
-                    Some(Mark::Pen { points, .. }) | Some(Mark::Erase { points, .. }) => {
-                        if points.last().map_or(true, |l| l.distance(p) > 1.0) {
-                            points.push(p);
-                        }
+                    Some(Mark::Pen { points, .. }) | Some(Mark::Erase { points, .. })
+                        if points.last().is_none_or(|l| l.distance(p) > 1.0) =>
+                    {
+                        points.push(p);
                     }
                     _ => {}
                 }
@@ -2800,7 +2800,7 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Eraser => {
             // A block eraser tilted 45°, its rubber end filled, resting on a line.
-            let (u, v) = (vec2(1.0, -1.0) * 0.7071, vec2(1.0, 1.0) * 0.7071);
+            let (u, v) = (vec2(1.0, -1.0) * std::f32::consts::FRAC_1_SQRT_2, vec2(1.0, 1.0) * std::f32::consts::FRAC_1_SQRT_2);
             let mid = pt(0.0, -1.0);
             let corner = |a: f32, b: f32| mid + u * a + v * b;
             let body = vec![corner(8.0, 4.0), corner(8.0, -4.0), corner(-8.0, -4.0), corner(-8.0, 4.0)];

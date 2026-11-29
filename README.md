@@ -1,50 +1,41 @@
-# Pixtack — a Snipaste-style screenshot tool in Rust
+# Pixtack
 
-Capture a region, mark it up, then copy, save or pin it on top of your other windows.
-Also: scrolling capture of long pages, pinning the clipboard, and re-editing pins.
+Screenshot, mark up and pin images on top of your screen. Small, fast and free.
 
-## Quick start (Windows)
+Press **F1**, drag over what you want, and it's ready to copy, save, or **pin**: a pin
+is the image in its own little always-on-top window, so you can keep a reference in
+view while you work.
 
-Double-click `pixtack.exe`. A blue tray icon appears near the clock (look under the **^**
-arrow if Windows hides it). Pixtack now waits in the background:
+- **Capture** a region, a window or a whole screen, with a magnifier and color picker
+- **Mark it up**: rectangles, lines, arrows (straight or bent), pen, marker, text,
+  mosaic and blur to hide details, and an eraser
+- **Pin** it to the screen, zoom it, move it, edit it again later
+- **Scrolling capture** of long pages
+- **Copy the text** out of a screenshot (OCR, offline)
+- **Pin the clipboard**: an image, a color code as a swatch, or text as a note
+- One 5.9 MB exe: no installer, starts instantly, no account, nothing sent anywhere
+
+## Download
+
+Get `pixtack-<version>-windows-x64.zip` from the
+[Releases page](https://github.com/FakhrulNazmi/pixtack/releases), unzip it, and run
+`pixtack.exe`. Nothing to install. Windows 10 or 11.
+
+The first time, Windows SmartScreen may say "Windows protected your PC" because the
+exe isn't signed. Click **More info → Run anyway**.
+
+## Quick start
+
+Double-click `pixtack.exe`. A blue tray icon with a pin appears near the clock (look
+under the **^** arrow if Windows hides it). Pixtack now waits in the background:
 
 - **F1**: take a screenshot
 - **F3**: pin whatever is on the clipboard (or, inside the editor, pin the selection)
 - **Tray icon**: left-click = screenshot; right-click = Capture, Pin clipboard,
   Settings…, Restart, Quit
 
-The hotkeys and more can be changed in [Settings](#settings).
-
-The first time, Windows SmartScreen may say "Windows protected your PC" because the
-exe isn't signed. Click **More info → Run anyway**.
-
-## Build & run
-
-```bash
-cargo build --release            # → target/release/pixtack.exe
-cargo run --release              # start in the background (tray icon, F1 / F3)
-cargo run --release -- capture   # take one screenshot right now
-```
-
-On Windows the C runtime is built into the exe (`.cargo/config.toml`), so `pixtack.exe`
-runs on its own on another PC with no installer. See [Sharing a test build](#sharing-a-test-build).
-
-Linux needs a few system libraries first (Debian/Ubuntu):
-
-```bash
-sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
-                 libwayland-dev libegl-dev libgtk-3-dev
-```
-
-### Commands
-
-| Command | What it does |
-|---|---|
-| `pixtack` / `pixtack daemon` | stay in the background: F1 capture, F3 pin clipboard, tray icon (Windows) |
-| `pixtack capture` | take one screenshot and open the editor |
-| `pixtack pin <file.png> [x y]` | pin an image (optionally at x, y) |
-| `pixtack pin-clipboard` | pin the clipboard (image, color code or text) |
-| `pixtack settings` | open the Settings window |
+The hotkeys and more can be changed in [Settings](#settings). To start Pixtack when
+you sign in, turn on **Start with Windows** there.
 
 ## Controls
 
@@ -61,8 +52,8 @@ sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
 **Editing** (after a region is chosen)
 
 The drawing tools are in the bar under the selection. The action icons (undo, redo,
-scroll, pin, save, copy text, cancel, copy) are in a column to the right of it. Hover an icon to
-see its name and shortcut.
+scroll, pin, save, copy text, cancel, copy) are in a column to the right of it. Hover an
+icon to see its name and shortcut.
 
 | Action | Key / mouse |
 |---|---|
@@ -83,7 +74,7 @@ see its name and shortcut.
 | Color picker while editing | hold **Alt** to show the magnifier, Alt+C to copy |
 | Undo / Redo | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); moves, bends, deletes and text edits too |
 | Copy & close | Enter, Ctrl+C, or double-click |
-| Save as PNG | Ctrl+S |
+| Save (PNG or JPG) | Ctrl+S |
 | Pin to screen | F3 |
 | Copy the text in it (OCR) | **Text** icon (corners around a T), or Ctrl+T |
 | Scrolling capture | **Scroll** icon (see below) |
@@ -148,43 +139,43 @@ nothing. The settings live in `%APPDATA%\Pixtack\settings.toml`, a plain text fi
 can also edit (Pixtack picks up changes within a second). The editor's remembered
 tool is in `state.toml` next to it.
 
-## Download
+## Command line
 
-Ready-made builds are on the [Releases page](https://github.com/FakhrulNazmi/pixtack/releases):
-download `pixtack-<version>-windows-x64.zip`, unzip, and run `pixtack.exe`. Nothing to
-install. `HOW-TO-TEST.txt` in the zip explains the basics.
+| Command | What it does |
+|---|---|
+| `pixtack` / `pixtack daemon` | stay in the background: hotkeys and tray icon |
+| `pixtack capture` | take one screenshot and open the editor |
+| `pixtack pin <file.png> [x y]` | pin an image (optionally at x, y) |
+| `pixtack pin-clipboard` | pin the clipboard (image, color code or text) |
+| `pixtack settings` | open the Settings window |
 
-## Making a release
+`pixtack capture` is handy to bind to a key in another launcher, or on systems where
+background mode isn't available.
 
-1. Set `version` in `Cargo.toml` and add a `## <version>` section to
-   [CHANGELOG.md](CHANGELOG.md) (it becomes the release notes).
-2. Commit, then tag and push the tag: `git tag v0.1.0` and `git push origin v0.1.0`.
-3. GitHub Actions (`.github/workflows/release.yml`) checks that the tag matches the
-   version, runs the tests, builds, and publishes a Release with the zip (exe,
-   HOW-TO-TEST, LICENSE, THIRD-PARTY.md) and its SHA-256 checksum.
+## Known limits
 
-Tags with a dash (`v0.2.0-rc.1`) become pre-releases, for trying things out.
+- Multi-monitor: F1 captures the monitor the mouse is on (a selection can't span two
+  monitors). With mixed display scaling, pins may land a few pixels off.
+- Windows is the main platform. It also builds for Linux (X11: hotkeys work, no tray
+  icon) and macOS (bind `pixtack capture` to a key in your system shortcut settings);
+  OCR and Start with Windows are Windows only.
+- After replacing the exe with a newer one, use tray → **Restart** so the background
+  process runs the new version.
 
-The app icon is drawn in `src/icon.rs`. After changing it, regenerate
-`assets/pixtack.ico` with `cargo test --bin pixtack write_app_icon -- --ignored` (a
-test fails if the file and the code differ).
+## Problems and ideas
 
-## Sharing a test build
+Errors are written to `%APPDATA%\Pixtack\pixtack.log` (Settings → **Open log folder**);
+the ones you need to know about, like a failed save or a hotkey another app uses, also
+pop up a message. When reporting a problem in
+[Issues](https://github.com/FakhrulNazmi/pixtack/issues), please attach that file.
 
-To send someone a build without a release, zip `target/release/pixtack.exe` with
-`dist/HOW-TO-TEST.txt`, `LICENSE` and `THIRD-PARTY.md` (after `cargo build --release`)
-and send the zip (Google Drive, WhatsApp, USB stick...). The exe is a single file,
-about 5.7 MB. The tester unzips it, double-clicks `pixtack.exe`, and follows the text
-file.
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for how to build,
+test and send changes.
 
-Things testers may run into:
-- **SmartScreen** ("Windows protected your PC"): More info → Run anyway. This shows for
-  any unsigned exe; only a paid code-signing certificate removes it.
-- **Antivirus**: some antivirus tools are suspicious of unsigned apps with global hotkeys
-  and screen capture. Allowing the file fixes it.
-- **Email filters** often block `.exe` attachments, even inside a zip. Use a file-sharing
-  link instead.
-- To quit: right-click the tray icon → Quit.
+## Privacy
+
+Pixtack doesn't collect or send anything. Screenshots stay on your PC unless you save
+or copy them somewhere yourself. See [PRIVACY.md](PRIVACY.md).
 
 ## Licence
 
@@ -193,38 +184,6 @@ Pixtack is free software: you can redistribute it and/or modify it under the ter
 In short: anyone may use, share and change it, and anyone who shares a changed version
 must share its source code under the same licence.
 
-It's built on open-source Rust crates and fonts under their own (GPL-compatible) licences;
-see [THIRD-PARTY.md](THIRD-PARTY.md). After changing dependencies, regenerate that file
-with `python scripts/third_party.py`.
-
-## How it's built
-
-| File | Job |
-|---|---|
-| `main.rs` | commands, Windows DPI setup |
-| `editor.rs` | full-screen overlay: selection, tools, magnifier, toolbars, pin editing, tall-image mode |
-| `raster.rs` | burns annotations into the exported pixels; clipboard note/swatch images |
-| `pin.rs` | borderless always-on-top image window, clipboard pinning |
-| `output.rs` | clipboard, PNG save dialog, starting pins and the editor |
-| `scroll.rs` | scrolling capture: control panel + stitching |
-| `hotkey.rs` | background mode: F1 / F3 hotkeys, tray icon |
-
-Crates: `eframe`/`egui` (UI), `xcap` (capture), `arboard` (clipboard), `rfd` (file dialog),
-`image` (PNG), `global-hotkey` (F1/F3), `tray-icon` (tray, Windows), `device_query`
-(mouse position, F3 inside the editor), `ab_glyph` (text in exported images).
-
-Tests: `cargo test` (marks: hit-testing, moving, undo/redo, text re-editing).
-
-Debugging scrolling capture: set `PIXTACK_SCROLL_DEBUG=<folder>` to save every frame, a log
-of the stitcher's decisions and the stitched result.
-
-## Known limits
-
-- Multi-monitor: F1 captures the monitor the mouse is on (a selection can't span two
-  monitors). With mixed display scaling, pins may land a few pixels off.
-- Background mode works on Windows and Linux/X11; the tray icon is Windows only. On macOS
-  (and Wayland), bind `pixtack capture` to a key in your system shortcut settings instead.
-- Errors are written to `%APPDATA%\Pixtack\pixtack.log` (Settings → **Open log
-  folder**); the ones you need to know about, like a failed save or a hotkey another
-  app uses, also pop up a message.
-- After rebuilding, use tray → **Restart** so the background process runs the new exe.
+It's built on open-source Rust crates, fonts and icons under their own
+(GPL-compatible) licences: [THIRD-PARTY.md](THIRD-PARTY.md) lists them, and
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) has their full licence texts.

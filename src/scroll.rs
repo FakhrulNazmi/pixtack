@@ -120,7 +120,7 @@ impl Stitcher {
             // Need strong agreement (≥ 85 % of the moving, informative cells).
             if considered >= 8
                 && score * 100 >= considered * 85
-                && best.map_or(true, |(_, s)| score > s)
+                && best.is_none_or(|(_, s)| score > s)
             {
                 best = Some((dy, score));
             }
@@ -362,7 +362,7 @@ impl ScrollApp {
             {
                 let _ = writeln!(f, "frame {:03}: {:?}", self.frames, step);
             }
-            if let (Some(st), true) = (&self.stitcher, self.frames % 10 == 0) {
+            if let (Some(st), true) = (&self.stitcher, self.frames.is_multiple_of(10)) {
                 let _ = output::save_png(&st.shot(), &dir.join("result.png"));
             }
         }

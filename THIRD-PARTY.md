@@ -3,8 +3,9 @@
 Pixtack is licensed under the GNU General Public License v3.0 or later (see
 [LICENSE](LICENSE)). It is built from the open-source Rust crates below, each under
 its own licence, all of which are compatible with the GPL-3.0. Where a crate offers
-a choice of licences, Pixtack uses it under any one of them. The full licence text
-and copyright notice of each crate are in its source repository.
+a choice of licences, Pixtack uses it under any one of them. The full licence texts
+and copyright notices are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt),
+which comes with every download.
 
 ## Fonts
 

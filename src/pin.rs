@@ -1,4 +1,4 @@
-//! A borderless, always-on-top window showing one image (Snipaste's "pin").
+//! A pin: a borderless, always-on-top window showing one image.
 //! Drag to move, scroll to zoom, right-click for a menu (Edit reopens the editor),
 //! Ctrl+E to edit, Ctrl+T to copy its text (OCR), Esc / double-click to close.
 
@@ -26,7 +26,7 @@ pub fn run_from_file(path: &str, at: Option<(f32, f32)>) -> Result<()> {
     run_shot(shot, at)
 }
 
-/// F3 outside the editor: pin the clipboard, like Snipaste.
+/// F3 outside the editor: pin the clipboard.
 /// Image → pinned as is; color code → swatch; other text → a note.
 pub fn run_from_clipboard() -> Result<()> {
     let mut clipboard = arboard::Clipboard::new()?;
@@ -61,7 +61,7 @@ fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
         .with_resizable(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_inner_size([shot.width as f32, shot.height as f32]);
-    // Snipaste-style: a pin appears exactly where it was captured.
+    // A pin appears exactly where it was captured.
     if let Some((x, y)) = at {
         viewport = viewport.with_position([x, y]);
     }

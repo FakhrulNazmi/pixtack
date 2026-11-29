@@ -53,7 +53,8 @@ Right-click the blue tray icon -> Quit.
 LICENCE
 -------
 Pixtack is free, open-source software under the GNU GPL v3 or later
-(see LICENSE). THIRD-PARTY.md lists the libraries it's built with.
+(see LICENSE). THIRD-PARTY.md lists the libraries it's built with, and
+THIRD-PARTY-LICENSES.txt has their licences.
 
 PLEASE TELL ME
 --------------

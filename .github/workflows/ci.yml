@@ -15,6 +15,16 @@ jobs:
         run: cargo test --release
       - name: Build
         run: cargo build --release
+      - name: Lint
+        run: cargo clippy --release -- -D warnings
+      - name: Third-party notices are up to date
+        shell: bash
+        run: |
+          python scripts/third_party.py
+          git diff --exit-code -- THIRD-PARTY.md THIRD-PARTY-LICENSES.txt || {
+            echo '::error::Dependencies changed: run python scripts/third_party.py and commit the result.'
+            exit 1
+          }
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:

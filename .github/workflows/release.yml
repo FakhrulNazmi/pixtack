@@ -45,13 +45,18 @@ jobs:
       - name: Build
         run: cargo build --release
 
+      - name: Third-party notices are up to date
+        run: |
+          python scripts/third_party.py
+          git diff --exit-code -- THIRD-PARTY.md THIRD-PARTY-LICENSES.txt
+
       - name: Package
         id: zip
         shell: pwsh
         run: |
           $name = "pixtack-${{ steps.meta.outputs.tag }}-windows-x64"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target/release/pixtack.exe, dist/HOW-TO-TEST.txt, LICENSE, THIRD-PARTY.md $name
+          Copy-Item target/release/pixtack.exe, dist/HOW-TO-TEST.txt, LICENSE, THIRD-PARTY.md, THIRD-PARTY-LICENSES.txt $name
           Compress-Archive -Path "$name/*" -DestinationPath "$name.zip"
           $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
           # LF line ending, so `sha256sum -c` works on Linux/macOS too.
