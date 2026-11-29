@@ -1,0 +1,23 @@
+# Changelog
+
+What changed in each version of Pixtack. The newest is at the top. Releases are on
+[GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
+becomes that release's notes.
+
+## 0.1.0
+
+The first release.
+
+- **Capture** (F1 or the tray icon): click a window or drag a region. A magnifier
+  shows the pixels and the color under the cursor; C copies the color.
+- **Annotate**: rectangle, line, arrow (bendable), pen, marker, text, mosaic and blur.
+  Move, resize and recolor marks after drawing; undo and redo.
+- **Copy, save or pin** the result. Pins stay on top of everything; drag to move,
+  wheel to zoom, right-click → Edit to draw on them again.
+- **Pin the clipboard** (F3): an image, a color code as a swatch, or text as a note.
+- **Scrolling capture**: scroll a page yourself and Pixtack stitches it into one long
+  image. Handles sticky headers, sidebars and cookie bars.
+- **Copy text (OCR)** from a selection or a pin (Ctrl+T), offline, using Windows'
+  built-in OCR.
+- A tray icon with Capture, Pin clipboard, Restart and Quit.
+- One small exe (about 5.7 MB), nothing to install. Windows 10 and 11.
