@@ -2257,7 +2257,8 @@ impl Editor {
                 (Align2::RIGHT_BOTTOM, pos2(sel.max.x.min(screen.max.x - 6.0), y))
             };
 
-            egui::Area::new(egui::Id::new("pixtack-toolbar"))
+            let mut eraser_btn: Option<Rect> = None;
+            let bar = egui::Area::new(egui::Id::new("pixtack-toolbar"))
                 .order(egui::Order::Foreground)
                 .pivot(pivot)
                 .fixed_pos(at)
@@ -2276,13 +2277,17 @@ impl Editor {
                                     Tool::Eraser,
                                     Icon::Eraser,
                                     "Eraser: wipe away drawings, mosaic and blur \
-                                     (Brush or Area, next to this bar)",
+                                     (Brush or Area: the options under this button)",
                                 ),
                                 (Tool::Text, Icon::Text, "Text: click to type"),
                                 (Tool::Mosaic, Icon::Mosaic, "Mosaic: pixelate an area"),
                                 (Tool::Blur, Icon::Blur, "Blur an area"),
                             ] {
-                                if icon_toggle(ui, icon, tip, self.tool == t).clicked() {
+                                let resp = icon_toggle(ui, icon, tip, self.tool == t);
+                                if t == Tool::Eraser {
+                                    eraser_btn = Some(resp.rect);
+                                }
+                                if resp.clicked() {
                                     self.commit_text();
                                     // Clicking the active tool again goes back to Move.
                                     self.tool = if self.tool == t { Tool::Select } else { t };
@@ -2292,26 +2297,8 @@ impl Editor {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             ui.spacing_mut().interact_size.y = ICON_BTN - 8.0;
                             let (old_color, old_width) = (self.color, self.width);
-                            if self.tool == Tool::Eraser {
-                                // The eraser has no color; choose how it erases instead.
-                                // Framed buttons (the active one highlighted), so
-                                // they're clearly clickable.
-                                let mode = |ui: &mut egui::Ui, on: bool, text: &str, tip: &str| {
-                                    ui.add(
-                                        egui::Button::new(egui::RichText::new(text).size(14.0))
-                                            .selected(on)
-                                            .min_size(vec2(56.0, ICON_BTN - 6.0)),
-                                    )
-                                    .on_hover_text(tip)
-                                    .clicked()
-                                };
-                                if mode(ui, !self.eraser_area, "Brush", "Erase along the mouse, like a pen") {
-                                    self.eraser_area = false;
-                                }
-                                if mode(ui, self.eraser_area, "Area", "Drag a rectangle: erase everything inside") {
-                                    self.eraser_area = true;
-                                }
-                            } else {
+                            if self.tool != Tool::Eraser {
+                                // The eraser has no color (its Brush/Area options sit under it).
                                 ui.color_edit_button_srgba(&mut self.color).on_hover_text("Color");
                             }
                             if !(self.tool == Tool::Eraser && self.eraser_area) {
@@ -2331,6 +2318,36 @@ impl Editor {
                         });
                     });
                 });
+
+            // ---- eraser options: a small bar right under (or above) the Eraser button ----
+            if let (Tool::Eraser, Some(btn)) = (self.tool, eraser_btn) {
+                let bar = bar.response.rect;
+                let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
+                    (Align2::CENTER_TOP, pos2(btn.center().x, bar.max.y + 4.0))
+                } else {
+                    (Align2::CENTER_BOTTOM, pos2(btn.center().x, bar.min.y - 4.0))
+                };
+                egui::Area::new(egui::Id::new("pixtack-eraser-options"))
+                    .order(egui::Order::Foreground)
+                    .pivot(pivot)
+                    .fixed_pos(at)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let area = self.eraser_area;
+                                let brush_tip = "Brush: erase along the mouse, like a pen";
+                                if icon_toggle(ui, Icon::EraseBrush, brush_tip, !area).clicked() {
+                                    self.eraser_area = false;
+                                }
+                                let area_tip = "Area: drag a rectangle, everything inside is erased";
+                                if icon_toggle(ui, Icon::EraseArea, area_tip, area).clicked() {
+                                    self.eraser_area = true;
+                                }
+                            });
+                        });
+                    });
+            }
 
             // ---- action icons, in a column to the right of the selection ----
             let col_w = ICON_BTN + 12.0;
@@ -2420,6 +2437,8 @@ enum Icon {
     Pen,
     Marker,
     Eraser,
+    EraseBrush,
+    EraseArea,
     Text,
     Mosaic,
     Blur,
@@ -2509,6 +2528,13 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Text => {
             p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(19.0), s.color);
+        }
+        Icon::EraseBrush => {
+            // A dot: the round brush.
+            p.circle_filled(c, 4.0, s.color);
+        }
+        Icon::EraseArea => {
+            p.rect_stroke(Rect::from_center_size(c, vec2(16.0, 12.0)), 1.5, s);
         }
         Icon::Eraser => {
             // A block eraser tilted 45°, its rubber end filled, resting on a line.
@@ -2819,7 +2845,7 @@ mod tests {
             modifiers: Default::default(),
         };
         let mut hits = Vec::new();
-        for y in (304..350).step_by(6) {
+        for y in (304..400).step_by(6) {
             for x in (0..800).step_by(6) {
                 ed.tool = Tool::Eraser;
                 ed.eraser_area = false;

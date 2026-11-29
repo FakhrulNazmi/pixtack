@@ -73,7 +73,7 @@ see its name and shortcut.
 | Edit existing text | **Text** tool, click the text |
 | Text | **Text** tool, click and type; Enter = new line, Esc or click away to finish |
 | Hide info | **Mosaic** or **Blur**, drag over the area (slider = strength) |
-| Erase | **Eraser**, then **Brush** (drag over things; the circle shows its size, wheel = size) or **Area** (drag a rectangle; everything inside goes). Wipes drawings and parts of mosaic/blur, back to the original screenshot. Only affects what was drawn before it; undo brings it back |
+| Erase | **Eraser**, then pick a mode in the small bar under it: **Brush** (dot icon: drag over things; the circle shows its size, wheel = size) or **Area** (rectangle icon: drag a rectangle; everything inside goes). Wipes drawings and parts of mosaic/blur, back to the original screenshot. Only affects what was drawn before it; undo brings it back |
 | Change size | mouse wheel (thickness, text size, eraser size, or mosaic/blur strength), also right after drawing |
 | Resize / recolor a mark | the mark you just drew stays selected (blue dashed box); click any other mark to select it. Then the mouse wheel, size slider or color button change it. Click empty space to deselect |
 | Color picker while editing | hold **Alt** to show the magnifier, Alt+C to copy |
