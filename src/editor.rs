@@ -612,6 +612,26 @@ mod windows_filter {
         }
     }
 
+    /// The monitors as xcap reports them:
+    /// `cargo test --bin pixtack list_monitors -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn list_monitors() {
+        for m in xcap::Monitor::all().unwrap() {
+            let img = m.capture_image().map(|i| (i.width(), i.height()));
+            println!(
+                "{:?} at {:?},{:?} size {:?}x{:?} scale {:?} image {:?}",
+                m.name(),
+                m.x(),
+                m.y(),
+                m.width(),
+                m.height(),
+                m.scale_factor(),
+                img.ok()
+            );
+        }
+    }
+
     /// Every window on this PC and whether hovering would highlight it:
     /// `cargo test --bin pixtack list_windows -- --ignored --nocapture`
     #[test]
