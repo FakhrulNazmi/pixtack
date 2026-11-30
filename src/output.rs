@@ -165,12 +165,13 @@ pub fn load_png(path: &Path) -> Result<Shot> {
 
 /// Pins run in their own process so you can have many at once.
 /// `at` is where the pin's top-left should go, in desktop points.
-pub fn spawn_pin(shot: &Shot, at: Option<(f32, f32)>) -> Result<()> {
+/// `at`: the pin's top-left on the desktop (pixels on Windows).
+pub fn spawn_pin(shot: &Shot, at: Option<(i32, i32)>) -> Result<()> {
     let path = temp_png(shot)?;
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
     cmd.arg("pin").arg(&path);
     if let Some((x, y)) = at {
-        cmd.arg(x.round().to_string()).arg(y.round().to_string());
+        cmd.arg(x.to_string()).arg(y.to_string());
     }
     cmd.spawn()?;
     Ok(())

@@ -275,7 +275,12 @@ pub fn run(args: &[String]) -> Result<()> {
             .with_position(job.panel_pos()),
         ..Default::default()
     };
-    let pin_at = (job.area[0], job.area[1]);
+    // The pin goes where the area is, in desktop units (pixels on Windows).
+    let pin_at = if cfg!(target_os = "macos") {
+        (job.area[0].round() as i32, job.area[1].round() as i32)
+    } else {
+        (job.monitor.0 + job.px[0] as i32, job.monitor.1 + job.px[1] as i32)
+    };
     let app_result = result.clone();
     eframe::run_native(
         "pixtack-scroll",

@@ -43,8 +43,8 @@ you sign in, turn on **Start with Windows** there.
 
 | Action | Key / mouse |
 |---|---|
-| Pick a monitor | move the mouse to it before pressing F1 |
-| Capture a window | hover to highlight it, click to take it (empty desktop = whole screen) |
+| Several monitors | F1 covers all of them: select on any monitor, or across two |
+| Capture a window | hover to highlight it, click to take it (empty desktop = that whole monitor) |
 | Select region | drag |
 | Color picker | magnifier follows the cursor; **C** copies the color, **Shift** switches HEX / RGB |
 | Cancel | Esc or right-click |
@@ -157,8 +157,9 @@ background mode isn't available.
 
 ## Known limits
 
-- Multi-monitor: F1 captures the monitor the mouse is on (a selection can't span two
-  monitors). With mixed display scaling, pins may land a few pixels off.
+- Multi-monitor with different display scaling (e.g. 150 % and 100 %): the screenshot
+  and pins stay pixel-exact, but the toolbar is sized for one of the monitors.
+  On macOS, F1 still captures only the monitor the mouse is on.
 - Windows is the main platform. It also builds for Linux (X11: hotkeys work, no tray
   icon) and macOS (bind `pixtack capture` to a key in your system shortcut settings);
   OCR and Start with Windows are Windows only.

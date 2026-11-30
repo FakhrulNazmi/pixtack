@@ -4,6 +4,13 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- **All monitors:** F1 covers every monitor. Select on any of them, or across two;
+  hovering an empty desktop highlights that monitor. Toolbars stay on the selection's monitor.
+- **Pins on other monitors:** a pin opens exactly where it was captured on any monitor,
+  and stays sharp at its real size when dragged to a monitor with different scaling.
+
 ## 1.0.0
 
 The first stable release: screenshot, annotate, pin and scrolling capture are complete.

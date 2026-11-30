@@ -296,7 +296,8 @@ enum Action {
 /// What to do once the overlay has closed.
 enum Done {
     Image(Action, Shot),
-    Pin(Shot, Pos2), // with its top-left in desktop points
+    /// The image and its top-left on the desktop (pixels on Windows).
+    Pin(Shot, (i32, i32)),
     Scroll(crate::scroll::Job),
     Text(String), // a picked color
 }
@@ -387,54 +388,139 @@ fn cursor_position() -> Option<(i32, i32)> {
     .ok()
 }
 
-/// One captured monitor.
+/// One monitor inside the capture.
+#[derive(Clone, Debug, PartialEq)]
+struct Screen {
+    /// Where it is in the capture image (pixels).
+    px: Rect,
+    /// Its rectangle in xcap's desktop units (pixels on Windows, points on macOS).
+    units: [i32; 4],
+    /// Desktop units to egui points on this monitor.
+    to_points: f32,
+}
+
+/// Every monitor, captured into one image laid out like the desktop.
 struct Capture {
     shot: Shot,
     /// On-screen windows in capture pixels, front-most first.
     windows: Vec<Rect>,
-    /// The monitor's top-left in desktop points (what window positions use).
-    origin: Pos2,
-    /// The monitor's size in desktop points.
-    size: Vec2,
-    /// The monitor's top-left in xcap's own coordinates (to find it again).
-    xcap_origin: (i32, i32),
-    /// Where the mouse was at capture time, in points from the monitor's top-left.
+    /// The monitors in capture pixels (the gaps between them are dark).
+    screens: Vec<Screen>,
+    /// The image's top-left in desktop units.
+    desktop: (i32, i32),
+    /// Desktop units per capture pixel (1 on Windows; points per pixel on macOS).
+    unit: f32,
+    /// The overlay window: x, y, width, height in desktop units.
+    area: [i32; 4],
+    /// Where the mouse was at capture time, in capture pixels.
     cursor: Option<Pos2>,
 }
 
-/// Grab the monitor under `at` (default: the mouse; falling back to the primary
-/// one), plus the windows on it, *before* any window of ours appears.
+/// The dark shown where no monitor is (between monitors of different sizes).
+const GAP: [u8; 4] = [24, 24, 24, 255];
+
+/// One monitor's capture, before joining.
+struct Part<'a> {
+    rgba: &'a [u8],
+    width: u32,
+    height: u32,
+    /// Its rectangle in desktop units.
+    units: [i32; 4],
+    to_points: f32,
+}
+
+/// Lay the monitors' images out like the desktop, in one image (gaps are dark).
+/// Also returns where each monitor ended up, and capture pixels per desktop unit.
+fn join_monitors(parts: &[Part]) -> (Shot, Vec<Screen>, f32) {
+    // macOS reports monitors in points; its images are pixels.
+    let ratio = parts.first().map_or(1.0, |p| p.width as f32 / p.units[2].max(1) as f32);
+    let left = parts.iter().map(|p| p.units[0]).min().unwrap_or(0);
+    let top = parts.iter().map(|p| p.units[1]).min().unwrap_or(0);
+    let right = parts.iter().map(|p| p.units[0] + p.units[2]).max().unwrap_or(0);
+    let bottom = parts.iter().map(|p| p.units[1] + p.units[3]).max().unwrap_or(0);
+    let to_px = |v: i32| (v as f32 * ratio).round() as i64;
+    let (width, height) = (to_px(right - left).max(1) as u32, to_px(bottom - top).max(1) as u32);
+
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for _ in 0..width as usize * height as usize {
+        rgba.extend_from_slice(&GAP);
+    }
+    let mut screens = Vec::new();
+    for p in parts {
+        let (ox, oy) = (to_px(p.units[0] - left), to_px(p.units[1] - top));
+        let (iw, ih) = (p.width as i64, p.height as i64);
+        let cw = iw.min(width as i64 - ox).max(0) as usize;
+        for row in 0..ih.min(height as i64 - oy).max(0) {
+            let src = (row * iw) as usize * 4;
+            let dst = (((oy + row) * width as i64 + ox) * 4) as usize;
+            rgba[dst..dst + cw * 4].copy_from_slice(&p.rgba[src..src + cw * 4]);
+        }
+        screens.push(Screen {
+            px: Rect::from_min_size(pos2(ox as f32, oy as f32), vec2(iw as f32, ih as f32)),
+            units: p.units,
+            to_points: p.to_points,
+        });
+    }
+    (Shot { width, height, rgba }, screens, ratio)
+}
+
+/// Grab every monitor (on macOS only the one under `at` / the mouse), plus the
+/// windows on them, *before* any window of ours appears.
 fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
     let point = at.or_else(cursor_position);
-    let monitor = match point.and_then(|(x, y)| xcap::Monitor::from_point(x, y).ok()) {
-        Some(m) => m,
-        None => xcap::Monitor::from_point(0, 0)?,
-    };
-    let img = monitor.capture_image()?;
-    let shot = Shot {
-        width: img.width(),
-        height: img.height(),
-        rgba: img.into_raw(),
-    };
-
-    let mx: i32 = monitor.x().val().unwrap_or(0);
-    let my: i32 = monitor.y().val().unwrap_or(0);
-    let mw: u32 = monitor.width().val().unwrap_or(shot.width);
-    let mh: u32 = monitor.height().val().unwrap_or(shot.height);
-    let scale_factor: f32 = monitor.scale_factor().val().unwrap_or(1.0).max(0.1);
-
-    // macOS already reports monitors in points; elsewhere they're pixels.
-    let to_points = if cfg!(target_os = "macos") {
-        1.0
+    let monitors = if cfg!(target_os = "macos") {
+        let m = match point.and_then(|(x, y)| xcap::Monitor::from_point(x, y).ok()) {
+            Some(m) => m,
+            None => xcap::Monitor::from_point(0, 0)?,
+        };
+        vec![m]
     } else {
-        1.0 / scale_factor
+        xcap::Monitor::all()?
     };
-    let origin = pos2(mx as f32 * to_points, my as f32 * to_points);
-    let size = vec2(mw as f32, mh as f32) * to_points;
 
-    // Window coords may be points (macOS) while the capture is pixels.
-    let ratio = shot.width as f32 / mw.max(1) as f32;
-    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(shot.width as f32, shot.height as f32));
+    let mut grabs = Vec::new();
+    for m in &monitors {
+        let img = match m.capture_image() {
+            Ok(img) => img,
+            // A monitor that can't be captured (e.g. turning off) shouldn't stop the rest.
+            Err(e) if monitors.len() > 1 => {
+                crate::log::error!("skipping a monitor: {e}");
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let (w, h) = (img.width(), img.height());
+        let units = [
+            m.x().val().unwrap_or(0),
+            m.y().val().unwrap_or(0),
+            m.width().val().unwrap_or(w) as i32,
+            m.height().val().unwrap_or(h) as i32,
+        ];
+        let scale: f32 = m.scale_factor().val().unwrap_or(1.0).max(0.1);
+        grabs.push((img, units, scale));
+    }
+    if grabs.is_empty() {
+        return Err(anyhow!("no monitor could be captured"));
+    }
+
+    let parts: Vec<Part> = grabs
+        .iter()
+        .map(|(img, units, scale)| Part {
+            rgba: img.as_raw(),
+            width: img.width(),
+            height: img.height(),
+            units: *units,
+            to_points: if cfg!(target_os = "macos") { 1.0 } else { 1.0 / scale },
+        })
+        .collect();
+    let (shot, screens, ratio) = join_monitors(&parts);
+    let unit = 1.0 / ratio;
+    let left = screens.iter().map(|s| s.units[0]).min().unwrap_or(0);
+    let top = screens.iter().map(|s| s.units[1]).min().unwrap_or(0);
+    let right = screens.iter().map(|s| s.units[0] + s.units[2]).max().unwrap_or(0);
+    let bottom = screens.iter().map(|s| s.units[1] + s.units[3]).max().unwrap_or(0);
+    let (width, height) = (shot.width, shot.height);
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
 
     let windows = xcap::Window::all()
         .unwrap_or_default()
@@ -454,9 +540,8 @@ fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
             #[cfg(not(windows))]
             let (x, y, ww, wh): (i32, i32, u32, u32) =
                 (w.x().val()?, w.y().val()?, w.width().val()?, w.height().val()?);
-            // Relative to this monitor; windows on other monitors fall outside `bounds`.
             let r = Rect::from_min_size(
-                pos2((x - mx) as f32 * ratio, (y - my) as f32 * ratio),
+                pos2((x - left) as f32 * ratio, (y - top) as f32 * ratio),
                 vec2(ww as f32 * ratio, wh as f32 * ratio),
             )
             .intersect(bounds);
@@ -467,14 +552,15 @@ fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
     // Only a real mouse position: `at` is where a pin was, not the mouse.
     let cursor = point
         .filter(|_| at.is_none())
-        .map(|(x, y)| pos2((x - mx) as f32 * to_points, (y - my) as f32 * to_points));
+        .map(|(x, y)| pos2((x - left) as f32 * ratio, (y - top) as f32 * ratio));
 
     Ok(Capture {
         shot,
         windows,
-        origin,
-        size,
-        xcap_origin: (mx, my),
+        screens,
+        desktop: (left, top),
+        unit,
+        area: [left, top, right - left, bottom - top],
         cursor,
     })
 }
@@ -566,15 +652,22 @@ pub fn run_edit(args: &[String]) -> Result<()> {
     std::thread::sleep(std::time::Duration::from_millis(250));
     let mut cap = capture_screen(Some((x + 1, y + 1)))?;
 
-    let (ox, oy) = (x - cap.xcap_origin.0, y - cap.xcap_origin.1);
+    let px = |v: i32| (v as f32 / cap.unit).round() as i32;
+    let (ox, oy) = (px(x - cap.desktop.0), px(y - cap.desktop.1));
     let (sw, sh) = (cap.shot.width as i32, cap.shot.height as i32);
     let fits = ox >= 0 && oy >= 0 && ox + img.width as i32 <= sw && oy + img.height as i32 <= sh;
     if !fits {
         // Too big for the screen (e.g. a scrolling capture): edit the image on its
         // own, shown at real size, and let the mouse wheel scroll through it.
         let (w, h) = (img.width as f32, img.height as f32);
+        // Only on the monitor the pin was on.
+        let here = pos2(ox as f32, oy as f32);
+        if let Some(s) = cap.screens.iter().find(|s| s.px.expand(1.0).contains(here)) {
+            cap.area = s.units;
+        }
         cap.shot = img;
         cap.windows.clear();
+        cap.screens.clear();
         return run_with(cap, Some([0.0, 0.0, w, h]), true);
     }
 
@@ -674,31 +767,6 @@ pub fn editor_is_open() -> bool {
     false
 }
 
-/// Windows fades/zooms new windows in; the overlay must replace the screen at once.
-fn no_open_animation(cc: &eframe::CreationContext) {
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
-        };
-        let Ok(handle) = cc.window_handle() else { return };
-        if let RawWindowHandle::Win32(h) = handle.as_raw() {
-            let on: i32 = 1;
-            unsafe {
-                DwmSetWindowAttribute(
-                    h.hwnd.get() as _,
-                    DWMWA_TRANSITIONS_FORCEDISABLED as _,
-                    &on as *const i32 as *const _,
-                    std::mem::size_of::<i32>() as u32,
-                );
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = cc;
-}
-
 /// `preset`: a region (capture pixels) to select and start editing right away.
 /// `tall`: the image isn't a screen capture but one to edit on its own (larger than
 /// the screen); it's shown at real size on a dark background and scrolls.
@@ -719,17 +787,25 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
     let settings = Settings::load();
     let app_settings = settings.clone();
 
+    // Window position and size in points, as egui wants them. On Windows the window
+    // is then put at the exact pixels (see `win`), since with monitors at different
+    // scaling no single point size fits them all.
+    let to_points = cap.screens.first().map_or(1.0, |s| s.to_points);
+    let [ax, ay, aw, ah] = cap.area;
+    let origin = pos2(ax as f32, ay as f32) * to_points;
+    let size = vec2(aw as f32, ah as f32) * to_points;
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pixtack")
             .with_icon(crate::icon::window_icon())
-            // Cover the captured monitor. `with_fullscreen(true)` is not applied at
-            // creation on Windows, which left a small 400x300 window. One point taller
-            // than the monitor: a window exactly its size is switched to exclusive
+            // Cover every monitor. `with_fullscreen(true)` is not applied at creation
+            // on Windows, which left a small 400x300 window. One pixel taller than the
+            // desktop: a window exactly a monitor's size is switched to exclusive
             // fullscreen by the graphics driver, which blinks the screen on opening.
-            .with_inner_size(cap.size + vec2(0.0, 1.0))
+            .with_inner_size(size + vec2(0.0, 1.0))
             .with_clamp_size_to_monitor_size(false)
-            .with_position(cap.origin)
+            .with_position(origin)
             .with_decorations(false)
             .with_resizable(false)
             .with_taskbar(false)
@@ -742,17 +818,18 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
         "pixtack",
         options,
         Box::new(move |cc| {
-            no_open_animation(cc);
-            let mut editor = Editor::new(
-                cap.shot,
-                cap.windows,
-                cap.origin,
-                cap.xcap_origin,
-                app_outcome,
-            );
+            let mut editor = Editor::new(cap.shot, cap.windows, app_outcome);
+            if let Some(hwnd) = crate::win::Hwnd::of(cc) {
+                hwnd.no_open_animation();
+                editor.placement =
+                    Some(crate::win::Placement::new(hwnd, [ax, ay, aw, ah + 1]));
+            }
+            editor.screens = cap.screens;
+            editor.desktop = cap.desktop;
+            editor.unit = cap.unit;
             editor.preset = preset;
             editor.tall = tall.then_some(0.0);
-            editor.start_hover = cap.cursor;
+            editor.start_cursor = cap.cursor;
             if app_settings.remember_tool {
                 editor.remember = true;
                 if let Some(state) = State::load() {
@@ -771,7 +848,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
         Some(Done::Image(Action::Copy, img)) => output::copy_to_clipboard(&img)?,
         Some(Done::Image(Action::Save, img)) => output::save(&img, &settings)?,
         Some(Done::Image(Action::Pin, img)) => output::spawn_pin(&img, None)?,
-        Some(Done::Pin(img, at)) => output::spawn_pin(&img, Some((at.x, at.y)))?,
+        Some(Done::Pin(img, at)) => output::spawn_pin(&img, Some(at))?,
         Some(Done::Text(text)) => output::copy_text(&text)?,
         Some(Done::Scroll(job)) => job.spawn()?,
         // Scroll is always turned into Done::Scroll before the overlay closes.
@@ -820,12 +897,17 @@ struct Editor {
     color_hex: bool,    // magnifier shows #RRGGBB (true) or RGB(r, g, b)
     prev_shift: bool,
     size_hint_until: f64,   // show the size indicator until this time
-    screen_origin: Pos2,    // this monitor's top-left in desktop points
-    monitor_xy: (i32, i32), // this monitor's top-left in xcap coordinates
+    /// The monitors, in capture pixels (none for a tall image).
+    screens: Vec<Screen>,
+    /// The capture's top-left in desktop units, and desktop units per capture pixel.
+    desktop: (i32, i32),
+    unit: f32,
+    /// Keeps the overlay on its pixels while it opens (Windows).
+    placement: Option<crate::win::Placement>,
     preset: Option<[f32; 4]>, // region (capture pixels) to select on the first frame
-    /// The mouse position until egui reports one (it only does after the mouse moves),
-    /// so the window under it is highlighted from the first frame.
-    start_hover: Option<Pos2>,
+    /// The mouse position (capture pixels) until egui reports one (it only does after
+    /// the mouse moves), so the window under it is highlighted from the first frame.
+    start_cursor: Option<Pos2>,
     // F3 is a global hotkey of the daemon, so the key never reaches this window;
     // read the keyboard state directly instead.
     #[cfg_attr(windows, allow(dead_code))] // Windows gets pin requests from the daemon
@@ -865,13 +947,7 @@ struct Editor {
 }
 
 impl Editor {
-    fn new(
-        shot: Shot,
-        windows: Vec<Rect>,
-        screen_origin: Pos2,
-        monitor_xy: (i32, i32),
-        outcome: Outcome,
-    ) -> Self {
+    fn new(shot: Shot, windows: Vec<Rect>, outcome: Outcome) -> Self {
         Self {
             original: shot,
             effected: None,
@@ -899,11 +975,13 @@ impl Editor {
             windows,
             color_hex: true,
             prev_shift: false,
-            screen_origin,
-            monitor_xy,
+            screens: Vec::new(),
+            desktop: (0, 0),
+            unit: 1.0,
+            placement: None,
             size_hint_until: 0.0,
             preset: None,
-            start_hover: None,
+            start_cursor: None,
             // device_query can panic without a display server.
             keyboard: std::panic::catch_unwind(device_query::DeviceState::new).ok(),
             f3_down: true, // ignore an F3 that is already held when we open
@@ -961,7 +1039,7 @@ impl Editor {
 
     /// The palette under (or above) the colour button `btn` of toolbar `bar`.
     fn color_palette(&mut self, ctx: &egui::Context, bar: Rect, btn: Rect) {
-        let screen = ctx.screen_rect();
+        let screen = self.bar_screen(ctx);
         let height = if self.custom_open { 330.0 } else { 120.0 };
         let (pivot, at) = if bar.max.y + 4.0 + height < screen.max.y {
             (Align2::CENTER_TOP, pos2(btn.center().x, bar.max.y + 4.0))
@@ -1150,30 +1228,86 @@ impl Editor {
             self.rebuild_effects(ctx);
         }
         if let (Some(action), Some(sel)) = (action, self.selection) {
-            // Where the selection sits on the desktop, in points.
-            let at = self.screen_origin + (sel.min - self.origin);
+            let (x0, y0, x1, y1) = self.px_rect(sel);
             let done = match action {
-                Action::Scroll => {
-                    let (x0, y0, x1, y1) = self.px_rect(sel);
-                    let screen = ctx.screen_rect();
-                    Done::Scroll(crate::scroll::Job {
-                        monitor: self.monitor_xy,
-                        px: [x0, y0, x1, y1],
-                        area: [at.x, at.y, sel.width(), sel.height()],
-                        screen: [
-                            self.screen_origin.x,
-                            self.screen_origin.y,
-                            screen.width(),
-                            screen.height(),
-                        ],
-                    })
+                Action::Scroll => Done::Scroll(self.scroll_job(ctx, [x0, y0, x1, y1])),
+                Action::Pin => {
+                    // Where the selection sits on the desktop, in desktop units.
+                    let d = |v: u32| (v as f32 * self.unit).round() as i32;
+                    let at = (self.desktop.0 + d(x0), self.desktop.1 + d(y0));
+                    Done::Pin(self.render(), at)
                 }
-                Action::Pin => Done::Pin(self.render(), at),
                 _ => Done::Image(action, self.render()),
             };
             *self.outcome.lock().unwrap() = Some(done);
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Scrolling capture of `px` (capture pixels): on the monitor holding most of it.
+    fn scroll_job(&self, ctx: &egui::Context, px: [u32; 4]) -> crate::scroll::Job {
+        let r = Rect::from_min_max(pos2(px[0] as f32, px[1] as f32), pos2(px[2] as f32, px[3] as f32));
+        let area = |s: &Screen| s.px.intersect(r).area().max(0.0);
+        let Some(s) = self.screens.iter().max_by(|a, b| area(a).total_cmp(&area(b))) else {
+            // No monitors known (tests): the whole image is the screen.
+            let screen = ctx.screen_rect();
+            let at = self.origin + r.min.to_vec2() / self.scale;
+            return crate::scroll::Job {
+                monitor: self.desktop,
+                px,
+                area: [at.x, at.y, r.width() / self.scale, r.height() / self.scale],
+                screen: [screen.min.x, screen.min.y, screen.width(), screen.height()],
+            };
+        };
+        let r = r.intersect(s.px);
+        let rel = r.min - s.px.min;
+        let [ux, uy, uw, uh] = s.units;
+        // Capture pixels to this monitor's own points.
+        let pts = |v: f32| v * self.unit * s.to_points;
+        crate::scroll::Job {
+            monitor: (ux, uy),
+            px: [rel.x as u32, rel.y as u32, (rel.x + r.width()) as u32, (rel.y + r.height()) as u32],
+            area: [
+                ux as f32 * s.to_points + pts(rel.x),
+                uy as f32 * s.to_points + pts(rel.y),
+                pts(r.width()),
+                pts(r.height()),
+            ],
+            screen: [
+                ux as f32 * s.to_points,
+                uy as f32 * s.to_points,
+                uw as f32 * s.to_points,
+                uh as f32 * s.to_points,
+            ],
+        }
+    }
+
+    /// The monitor (in points) that holds `p`, or the whole overlay.
+    fn screen_at(&self, ctx: &egui::Context, p: Pos2) -> Rect {
+        let (s, o) = (self.scale, self.origin);
+        let pts = |r: Rect| Rect::from_min_max(o + r.min.to_vec2() / s, o + r.max.to_vec2() / s);
+        self.screens
+            .iter()
+            .map(|m| pts(m.px))
+            .min_by(|a, b| a.distance_to_pos(p).total_cmp(&b.distance_to_pos(p)))
+            .unwrap_or_else(|| ctx.screen_rect())
+    }
+
+    /// Where toolbars go: the monitor holding the selection's centre.
+    fn bar_screen(&self, ctx: &egui::Context) -> Rect {
+        match self.selection {
+            Some(sel) => self.screen_at(ctx, sel.center()),
+            None => ctx.screen_rect(),
+        }
+    }
+
+    /// The monitor under `p` (points), when there is one.
+    fn monitor_at(&self, p: Pos2) -> Option<Rect> {
+        let (s, o) = (self.scale, self.origin);
+        self.screens
+            .iter()
+            .map(|m| Rect::from_min_max(o + m.px.min.to_vec2() / s, o + m.px.max.to_vec2() / s))
+            .find(|r| r.contains(p))
     }
 
     /// Push the current size into the mark being drawn, so scrolling mid-stroke works.
@@ -1399,7 +1533,7 @@ impl Editor {
         const CELL: f32 = 8.0;
         let size = N as f32 * CELL;
         let info_h = 54.0;
-        let screen = ctx.screen_rect();
+        let screen = self.screen_at(ctx, hover);
 
         let (px, py) = self.pixel_at(hover);
         let (w, h) = (self.shot().width as f32, self.shot().height as f32);
@@ -2572,7 +2706,12 @@ impl Editor {
             ctx.request_repaint(); // a throttled rebuild is still pending
         }
         let tex_id = self.texture.as_ref().unwrap().id();
-        let screen = ctx.screen_rect();
+        if let Some(p) = &mut self.placement {
+            p.frame(ctx);
+        }
+        let whole = ctx.screen_rect();
+        // Toolbars stay on the monitor of the selection.
+        let screen = self.bar_screen(ctx);
         self.poll_ocr(ctx, now);
 
         // ---- keyboard ----
@@ -2622,9 +2761,11 @@ impl Editor {
         // Magnifier: always while choosing a region; hold Alt to show it while editing.
         let hover_pos = ctx.input(|i| i.pointer.hover_pos());
         if hover_pos.is_some() {
-            self.start_hover = None; // the real pointer from now on
+            self.start_cursor = None; // the real pointer from now on
         }
-        let hover_pos = hover_pos.or(self.start_hover);
+        // The overlay is drawn pixel for pixel, so capture pixels / pixels-per-point.
+        let ppp = ctx.pixels_per_point();
+        let hover_pos = hover_pos.or(self.start_cursor.map(|c| c / ppp));
         let magnifier = !typing && (!self.editing || keys.alt) && hover_pos.is_some();
         if magnifier {
             if keys.shift && !self.prev_shift {
@@ -2688,9 +2829,9 @@ impl Editor {
                     let r = if keys.resize {
                         let min_size = vec2(1.0, 1.0) / self.scale;
                         Rect::from_min_max(sel.min, (sel.max + d).max(sel.min + min_size))
-                            .intersect(screen)
+                            .intersect(whole)
                     } else {
-                        keep_inside(sel.translate(d), screen)
+                        keep_inside(sel.translate(d), whole)
                     };
                     self.selection = Some(r);
                 }
@@ -2774,7 +2915,9 @@ impl Editor {
                     // Step 1: hover highlights a window (click takes it), or drag a region.
                     ctx.set_cursor_icon(CursorIcon::Crosshair);
                     if self.selection.is_none() {
-                        hover_window = hover.map(|h| self.window_at(h).unwrap_or(full));
+                        hover_window = hover.map(|h| {
+                            self.window_at(h).or_else(|| self.monitor_at(h)).unwrap_or(full)
+                        });
                     }
                     if resp.clicked() {
                         if let Some(r) = hover_window {
@@ -3619,7 +3762,7 @@ mod tests {
 
     fn editor() -> Editor {
         let shot = Shot { width: 200, height: 100, rgba: vec![255; 200 * 100 * 4] };
-        Editor::new(shot, Vec::new(), Pos2::ZERO, (0, 0), Arc::new(Mutex::new(None)))
+        Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)))
     }
 
     fn line(a: Pos2, b: Pos2) -> Mark {
@@ -3713,7 +3856,7 @@ mod tests {
             }
         }
         let shot = Shot { width: 200, height: 100, rgba };
-        let mut ed = Editor::new(shot, Vec::new(), Pos2::ZERO, (0, 0), Arc::new(Mutex::new(None)));
+        let mut ed = Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)));
         ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
         ed
     }
@@ -3838,6 +3981,92 @@ mod tests {
         drive(ed, ctx, vec![]);
     }
 
+    /// Two monitors side by side: A (0,0) 100x100 at 100 %, B (100,0) 100x100 at 200 %.
+    fn two_monitor_editor() -> Editor {
+        let mut ed = editor(); // 200x100 capture
+        ed.screens = vec![
+            Screen {
+                px: Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0)),
+                units: [0, 0, 100, 100],
+                to_points: 1.0,
+            },
+            Screen {
+                px: Rect::from_min_size(pos2(100.0, 0.0), vec2(100.0, 100.0)),
+                units: [100, 0, 100, 100],
+                to_points: 0.5,
+            },
+        ];
+        ed
+    }
+
+    #[test]
+    fn monitors_are_joined_like_the_desktop_with_dark_gaps() {
+        let red = [255, 0, 0, 255].repeat(4 * 2);
+        let blue = [0, 0, 255, 255].repeat(2 * 2);
+        // A: 4x2 at (0, 0); B: 2x2 at (4, -1), sticking out above A.
+        let parts = [
+            Part { rgba: &red, width: 4, height: 2, units: [0, 0, 4, 2], to_points: 1.0 },
+            Part { rgba: &blue, width: 2, height: 2, units: [4, -1, 2, 2], to_points: 0.5 },
+        ];
+        let (shot, screens, ratio) = join_monitors(&parts);
+        assert_eq!((shot.width, shot.height, ratio), (6, 3, 1.0));
+        assert_eq!(pixel(&shot, 0, 1), [255, 0, 0, 255], "A starts one row down");
+        assert_eq!(pixel(&shot, 0, 0), GAP, "above A is no monitor");
+        assert_eq!(pixel(&shot, 4, 0), [0, 0, 255, 255]);
+        assert_eq!(pixel(&shot, 5, 2), GAP, "below B is no monitor");
+        assert_eq!(screens[1].px, Rect::from_min_size(pos2(4.0, 0.0), vec2(2.0, 2.0)));
+    }
+
+    #[test]
+    fn hovering_the_desktop_highlights_that_monitor() {
+        let ctx = ctx();
+        let mut ed = two_monitor_editor();
+        drive(&mut ed, &ctx, vec![]);
+        // 200x100 capture shown 800 wide: 4 points per pixel; B is x 400..800.
+        click_at(&mut ed, &ctx, pos2(600.0, 200.0));
+        assert_eq!(ed.selection, Some(Rect::from_min_max(pos2(400.0, 0.0), pos2(800.0, 400.0))));
+    }
+
+    #[test]
+    fn scrolling_capture_uses_the_monitor_holding_most_of_the_area() {
+        let ctx = ctx();
+        let mut ed = two_monitor_editor();
+        drive(&mut ed, &ctx, vec![]);
+        // Mostly on B, a little on A.
+        let job = ed.scroll_job(&ctx, [90, 10, 180, 60]);
+        assert_eq!(job.monitor, (100, 0));
+        assert_eq!(job.px, [0, 10, 80, 60], "cut to B, in B's own pixels");
+        // B's points are half its pixels.
+        assert_eq!(job.area, [50.0, 5.0, 40.0, 25.0]);
+        assert_eq!(job.screen, [50.0, 0.0, 50.0, 50.0]);
+    }
+
+    #[test]
+    fn a_pin_opens_at_its_desktop_pixels() {
+        let ctx = ctx();
+        let mut ed = two_monitor_editor();
+        ed.desktop = (-1920, 0); // e.g. a monitor left of the main one
+        drive(&mut ed, &ctx, vec![]);
+        // Pixels 10,5 .. 50,25 of the capture (4 points per pixel).
+        ed.selection = Some(Rect::from_min_max(pos2(40.0, 20.0), pos2(200.0, 100.0)));
+        ed.editing = true;
+        ed.finish(&ctx, Some(Action::Pin));
+        let Some(Done::Pin(img, at)) = ed.outcome.lock().unwrap().take() else { panic!("no pin") };
+        assert_eq!(at, (-1910, 5));
+        assert_eq!((img.width, img.height), (40, 20));
+    }
+
+    #[test]
+    fn toolbars_stay_on_the_monitor_of_the_selection() {
+        let ctx = ctx();
+        let mut ed = two_monitor_editor();
+        drive(&mut ed, &ctx, vec![]);
+        ed.selection = Some(Rect::from_min_max(pos2(500.0, 100.0), pos2(700.0, 300.0)));
+        assert_eq!(ed.bar_screen(&ctx), Rect::from_min_max(pos2(400.0, 0.0), pos2(800.0, 400.0)));
+        ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(200.0, 300.0)));
+        assert_eq!(ed.bar_screen(&ctx), Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0)));
+    }
+
     fn click_at(ed: &mut Editor, ctx: &egui::Context, p: Pos2) {
         use egui::{Event, PointerButton};
         let button = |pressed| Event::PointerButton {
@@ -3857,11 +4086,11 @@ mod tests {
     fn the_capture_time_mouse_is_used_until_the_real_pointer_arrives() {
         let ctx = ctx();
         let mut ed = editor();
-        ed.start_hover = Some(pos2(50.0, 50.0));
+        ed.start_cursor = Some(pos2(50.0, 50.0));
         drive(&mut ed, &ctx, vec![]);
-        assert_eq!(ed.start_hover, Some(pos2(50.0, 50.0)), "no mouse event yet");
+        assert_eq!(ed.start_cursor, Some(pos2(50.0, 50.0)), "no mouse event yet");
         drive(&mut ed, &ctx, vec![egui::Event::PointerMoved(pos2(60.0, 60.0))]);
-        assert_eq!(ed.start_hover, None, "egui knows the pointer now");
+        assert_eq!(ed.start_cursor, None, "egui knows the pointer now");
     }
 
     #[test]
@@ -4344,7 +4573,7 @@ mod tests {
     fn rebuild_speed() {
         let ctx = ctx();
         let shot = Shot { width: 1920, height: 1080, rgba: vec![128; 1920 * 1080 * 4] };
-        let mut ed = Editor::new(shot, Vec::new(), Pos2::ZERO, (0, 0), Arc::new(Mutex::new(None)));
+        let mut ed = Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)));
         ed.scale = 1.25;
         ed.marks.push(Mark::Effect { a: pos2(100.0, 100.0), b: pos2(600.0, 500.0), kind: Effect::Blur, strength: 12.0 });
         ed.marks.push(Mark::Effect { a: pos2(700.0, 100.0), b: pos2(1200.0, 500.0), kind: Effect::Mosaic, strength: 14.0 });

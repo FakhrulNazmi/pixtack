@@ -16,6 +16,7 @@ mod scroll;
 mod settings;
 mod settings_window;
 mod trim;
+mod win;
 
 use anyhow::{anyhow, Result};
 

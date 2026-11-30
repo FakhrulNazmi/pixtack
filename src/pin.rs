@@ -9,7 +9,8 @@ use eframe::egui::{self, pos2, vec2, Color32, Key, Rect, Stroke, TextureHandle, 
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 
-pub fn run_from_file(path: &str, at: Option<(f32, f32)>) -> Result<()> {
+/// `at`: the pin's top-left on the desktop (pixels on Windows, points on macOS).
+pub fn run_from_file(path: &str, at: Option<(i32, i32)>) -> Result<()> {
     let path = Path::new(path);
     let shot = output::load_png(path)?;
 
@@ -53,7 +54,7 @@ pub fn run_from_clipboard() -> Result<()> {
     run_shot(shot, None)
 }
 
-fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
+fn run_shot(shot: Shot, at: Option<(i32, i32)>) -> Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Pixtack – pinned")
         .with_icon(crate::icon::window_icon())
@@ -62,9 +63,10 @@ fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
         .with_taskbar(false) // no taskbar button
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_inner_size([shot.width as f32, shot.height as f32]);
-    // A pin appears exactly where it was captured.
-    if let Some((x, y)) = at {
-        viewport = viewport.with_position([x, y]);
+    // A pin appears exactly where it was captured. On Windows that's set in pixels
+    // once the window exists (points differ between monitors with other scaling).
+    if let (Some((x, y)), false) = (at, cfg!(windows)) {
+        viewport = viewport.with_position([x as f32, y as f32]);
     }
     let options = eframe::NativeOptions {
         viewport,
@@ -73,7 +75,12 @@ fn run_shot(shot: Shot, at: Option<(f32, f32)>) -> Result<()> {
     eframe::run_native(
         "pixtack-pin",
         options,
-        Box::new(move |_cc| Ok(Box::new(Pin::new(shot)))),
+        Box::new(move |cc| {
+            if let (Some((x, y)), Some(hwnd)) = (at, crate::win::Hwnd::of(cc)) {
+                hwnd.place(x, y, None);
+            }
+            Ok(Box::new(Pin::new(shot)))
+        }),
     )
     .map_err(|e| anyhow!("window error: {e}"))
 }
@@ -83,6 +90,9 @@ struct Pin {
     texture: Option<TextureHandle>,
     zoom: f32,
     sized: bool,
+    /// Pixels per point it was sized for: dragged onto a monitor with other scaling,
+    /// it's resized so the image stays at its real pixels.
+    sized_ppp: f32,
     /// OCR running in the background; it sends back the message to show.
     ocr_job: Option<Receiver<String>>,
     /// A short message in the corner ("Copied 3 lines"), and until when.
@@ -98,6 +108,7 @@ impl Pin {
             texture: None,
             zoom: 1.0,
             sized: false,
+            sized_ppp: 0.0,
             ocr_job: None,
             notice: None,
             idle: Default::default(),
@@ -189,6 +200,12 @@ impl eframe::App for Pin {
                 let fit = (monitor.y * 0.9 / size.y).min(monitor.x * 0.9 / size.x);
                 self.zoom = fit.min(1.0);
             }
+            self.resize(ctx);
+        }
+        // Moved onto a monitor with other scaling: keep the image at its real pixels.
+        let ppp = ctx.pixels_per_point();
+        if ppp != self.sized_ppp {
+            self.sized_ppp = ppp;
             self.resize(ctx);
         }
 
