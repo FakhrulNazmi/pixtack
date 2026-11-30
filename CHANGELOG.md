@@ -9,6 +9,9 @@ becomes that release's notes.
 - **Less memory for pins:** a pin (or the Settings window) hands its start-up memory
   back to Windows right after it appears, and again after 2 idle seconds: about 5 MB
   instead of 120 MB each.
+- **Smoother F1:** the screen no longer blinks when the capture overlay opens, there's no
+  fade-in, and the window under the mouse is highlighted from the first frame (it used
+  to stay fully dimmed until the mouse moved).
 
 ## 0.1.2
 

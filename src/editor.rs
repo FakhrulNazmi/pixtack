@@ -397,6 +397,8 @@ struct Capture {
     size: Vec2,
     /// The monitor's top-left in xcap's own coordinates (to find it again).
     xcap_origin: (i32, i32),
+    /// Where the mouse was at capture time, in points from the monitor's top-left.
+    cursor: Option<Pos2>,
 }
 
 /// Grab the monitor under `at` (default: the mouse; falling back to the primary
@@ -461,12 +463,18 @@ fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
         })
         .collect();
 
+    // Only a real mouse position: `at` is where a pin was, not the mouse.
+    let cursor = point
+        .filter(|_| at.is_none())
+        .map(|(x, y)| pos2((x - mx) as f32 * to_points, (y - my) as f32 * to_points));
+
     Ok(Capture {
         shot,
         windows,
         origin,
         size,
         xcap_origin: (mx, my),
+        cursor,
     })
 }
 
@@ -665,6 +673,31 @@ pub fn editor_is_open() -> bool {
     false
 }
 
+/// Windows fades/zooms new windows in; the overlay must replace the screen at once.
+fn no_open_animation(cc: &eframe::CreationContext) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
+        };
+        let Ok(handle) = cc.window_handle() else { return };
+        if let RawWindowHandle::Win32(h) = handle.as_raw() {
+            let on: i32 = 1;
+            unsafe {
+                DwmSetWindowAttribute(
+                    h.hwnd.get() as _,
+                    DWMWA_TRANSITIONS_FORCEDISABLED as _,
+                    &on as *const i32 as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = cc;
+}
+
 /// `preset`: a region (capture pixels) to select and start editing right away.
 /// `tall`: the image isn't a screen capture but one to edit on its own (larger than
 /// the screen); it's shown at real size on a dark background and scrolls.
@@ -689,9 +722,12 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pixtack")
             .with_icon(crate::icon::window_icon())
-            // Cover the captured monitor exactly. `with_fullscreen(true)` is not
-            // applied at creation on Windows, which left a small 400x300 window.
-            .with_inner_size(cap.size)
+            // Cover the captured monitor. `with_fullscreen(true)` is not applied at
+            // creation on Windows, which left a small 400x300 window. One point taller
+            // than the monitor: a window exactly its size is switched to exclusive
+            // fullscreen by the graphics driver, which blinks the screen on opening.
+            .with_inner_size(cap.size + vec2(0.0, 1.0))
+            .with_clamp_size_to_monitor_size(false)
             .with_position(cap.origin)
             .with_decorations(false)
             .with_resizable(false)
@@ -704,7 +740,8 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
     eframe::run_native(
         "pixtack",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            no_open_animation(cc);
             let mut editor = Editor::new(
                 cap.shot,
                 cap.windows,
@@ -714,6 +751,7 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
             );
             editor.preset = preset;
             editor.tall = tall.then_some(0.0);
+            editor.start_hover = cap.cursor;
             if app_settings.remember_tool {
                 editor.remember = true;
                 if let Some(state) = State::load() {
@@ -784,6 +822,9 @@ struct Editor {
     screen_origin: Pos2,    // this monitor's top-left in desktop points
     monitor_xy: (i32, i32), // this monitor's top-left in xcap coordinates
     preset: Option<[f32; 4]>, // region (capture pixels) to select on the first frame
+    /// The mouse position until egui reports one (it only does after the mouse moves),
+    /// so the window under it is highlighted from the first frame.
+    start_hover: Option<Pos2>,
     // F3 is a global hotkey of the daemon, so the key never reaches this window;
     // read the keyboard state directly instead.
     #[cfg_attr(windows, allow(dead_code))] // Windows gets pin requests from the daemon
@@ -859,6 +900,7 @@ impl Editor {
             monitor_xy,
             size_hint_until: 0.0,
             preset: None,
+            start_hover: None,
             // device_query can panic without a display server.
             keyboard: std::panic::catch_unwind(device_query::DeviceState::new).ok(),
             f3_down: true, // ignore an F3 that is already held when we open
@@ -2531,6 +2573,10 @@ impl Editor {
 
         // Magnifier: always while choosing a region; hold Alt to show it while editing.
         let hover_pos = ctx.input(|i| i.pointer.hover_pos());
+        if hover_pos.is_some() {
+            self.start_hover = None; // the real pointer from now on
+        }
+        let hover_pos = hover_pos.or(self.start_hover);
         let magnifier = !typing && (!self.editing || keys.alt) && hover_pos.is_some();
         if magnifier {
             if keys.shift && !self.prev_shift {
@@ -2640,7 +2686,13 @@ impl Editor {
                 let (resp, painter) =
                     ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
                 let full = match self.tall {
-                    None => resp.rect,
+                    // The window is a little taller than the monitor (see `run_with`):
+                    // keep the screenshot at its own proportions, pixel for pixel.
+                    None => {
+                        let shot = self.shot();
+                        let h = resp.rect.width() * shot.height as f32 / shot.width.max(1) as f32;
+                        Rect::from_min_size(resp.rect.min, vec2(resp.rect.width(), h))
+                    }
                     Some(offset) => {
                         // Real size (or narrower to fit), centred, scrolled by `offset`.
                         painter.rect_filled(resp.rect, 0.0, Color32::from_gray(38));
@@ -2667,7 +2719,7 @@ impl Editor {
 
                 let pointer = resp.interact_pointer_pos();
                 let press_origin = ctx.input(|i| i.pointer.press_origin());
-                let hover = ctx.input(|i| i.pointer.hover_pos());
+                let hover = hover_pos;
 
                 let mut hover_window = None;
                 if !self.editing {
@@ -3730,6 +3782,27 @@ mod tests {
     }
 
     /// An editor in drawing mode with a 300×200 selection on an 800×600 screen.
+    #[test]
+    fn the_capture_time_mouse_is_used_until_the_real_pointer_arrives() {
+        let ctx = ctx();
+        let mut ed = editor();
+        ed.start_hover = Some(pos2(50.0, 50.0));
+        drive(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.start_hover, Some(pos2(50.0, 50.0)), "no mouse event yet");
+        drive(&mut ed, &ctx, vec![egui::Event::PointerMoved(pos2(60.0, 60.0))]);
+        assert_eq!(ed.start_hover, None, "egui knows the pointer now");
+    }
+
+    #[test]
+    fn the_screenshot_keeps_its_proportions_in_a_taller_window() {
+        let ctx = ctx();
+        let mut ed = editor(); // 200x100 shot in an 800x600 window
+        drive(&mut ed, &ctx, vec![]);
+        assert_eq!(ed.scale, 0.25);
+        // The bottom-right pixel maps to (800, 400), not to the window's bottom.
+        assert_eq!(ed.origin + vec2(200.0, 100.0) / ed.scale, pos2(800.0, 400.0));
+    }
+
     fn editing_editor(ctx: &egui::Context) -> Editor {
         let mut ed = editor();
         drive(&mut ed, ctx, vec![]);

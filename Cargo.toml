@@ -19,6 +19,8 @@ ab_glyph = "0.2"                # draws text into the exported image
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.27.0"
+# Already in the build through eframe; used to reach the editor's window.
+raw-window-handle = "0.6"
 # Same version xcap already uses, so only these features are added.
 windows = { version = "0.60", features = ["Foundation", "Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_Security", "Win32_System_Registry", "Win32_UI_Shell", "Win32_System_Com", "Win32_Graphics_Dwm", "Win32_System_SystemInformation"] }

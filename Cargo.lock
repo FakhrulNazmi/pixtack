@@ -3140,6 +3140,7 @@ dependencies = [
  "global-hotkey",
  "image 0.25.10",
  "jpeg-encoder",
+ "raw-window-handle",
  "rfd",
  "tray-icon",
  "windows 0.60.0",
