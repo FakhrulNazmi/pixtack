@@ -4,6 +4,11 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- **Less memory for pins:** a pin (or the Settings window) that sits idle for 2 seconds
+  hands its unused memory back to Windows: about 5 MB instead of 120 MB each.
+
 ## 0.1.2
 
 - The color button opens a palette: 10 common colors (red, orange, yellow, green,

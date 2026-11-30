@@ -87,6 +87,8 @@ struct Pin {
     ocr_job: Option<Receiver<String>>,
     /// A short message in the corner ("Copied 3 lines"), and until when.
     notice: Option<(String, f64)>,
+    /// Hands memory back to Windows while the pin sits idle.
+    idle: crate::trim::IdleTrim,
 }
 
 impl Pin {
@@ -98,6 +100,7 @@ impl Pin {
             sized: false,
             ocr_job: None,
             notice: None,
+            idle: Default::default(),
         }
     }
 
@@ -168,6 +171,7 @@ impl Pin {
 
 impl eframe::App for Pin {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.idle.frame(ctx);
         if self.texture.is_none() {
             let img = egui::ColorImage::from_rgba_unmultiplied(
                 [self.shot.width as usize, self.shot.height as usize],

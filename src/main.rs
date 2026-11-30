@@ -15,6 +15,7 @@ mod raster;
 mod scroll;
 mod settings;
 mod settings_window;
+mod trim;
 
 use anyhow::{anyhow, Result};
 

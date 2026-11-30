@@ -68,10 +68,13 @@ struct Window {
     save_error: Option<String>,
     check: fn(&Hotkey) -> Result<(), String>,
     close: bool,
+    /// Hands memory back to Windows while the window sits idle.
+    idle: crate::trim::IdleTrim,
 }
 
 impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.idle.frame(ctx);
         self.frame(ctx);
         if self.close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -81,7 +84,7 @@ impl eframe::App for Window {
 
 impl Window {
     fn new(s: Settings, path: PathBuf, check: fn(&Hotkey) -> Result<(), String>) -> Self {
-        Window { s, path, changing: None, hotkey_error: None, save_error: None, check, close: false }
+        Window { s, path, changing: None, hotkey_error: None, save_error: None, check, close: false, idle: Default::default() }
     }
 
     fn hotkey_mut(&mut self, which: Which) -> &mut Hotkey {
