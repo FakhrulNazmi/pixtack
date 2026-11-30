@@ -76,10 +76,13 @@ fn run_shot(shot: Shot, at: Option<(i32, i32)>) -> Result<()> {
         "pixtack-pin",
         options,
         Box::new(move |cc| {
-            if let (Some((x, y)), Some(hwnd)) = (at, crate::win::Hwnd::of(cc)) {
+            let hwnd = crate::win::Hwnd::of(cc);
+            if let (Some((x, y)), Some(hwnd)) = (at, hwnd) {
                 hwnd.place(x, y, None);
             }
-            Ok(Box::new(Pin::new(shot)))
+            let mut pin = Pin::new(shot);
+            pin.hwnd = hwnd;
+            Ok(Box::new(pin))
         }),
     )
     .map_err(|e| anyhow!("window error: {e}"))
@@ -93,6 +96,9 @@ struct Pin {
     /// Pixels per point it was sized for: dragged onto a monitor with other scaling,
     /// it's resized so the image stays at its real pixels.
     sized_ppp: f32,
+    /// When the scaling changed lately (seconds): to notice it flipping back and forth.
+    scale_changes: Vec<f64>,
+    hwnd: Option<crate::win::Hwnd>,
     /// OCR running in the background; it sends back the message to show.
     ocr_job: Option<Receiver<String>>,
     /// A short message in the corner ("Copied 3 lines"), and until when.
@@ -109,6 +115,8 @@ impl Pin {
             zoom: 1.0,
             sized: false,
             sized_ppp: 0.0,
+            scale_changes: Vec::new(),
+            hwnd: None,
             ocr_job: None,
             notice: None,
             idle: Default::default(),
@@ -178,6 +186,47 @@ impl Pin {
         let size = vec2(self.shot.width as f32, self.shot.height as f32) / ppp * self.zoom;
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
     }
+
+    /// Back to its real pixels after Windows rescaled it for another monitor. Kept
+    /// around its centre: resizing from the top-left could move most of it back over
+    /// the monitor edge, and Windows would rescale it again, back and forth (flicker).
+    fn fit_to_new_scale(&self, ctx: &egui::Context) {
+        let w = (self.shot.width as f32 * self.zoom).round() as i32;
+        let h = (self.shot.height as f32 * self.zoom).round() as i32;
+        match self.hwnd.and_then(|hw| hw.rect().map(|r| (hw, r))) {
+            Some((hw, r)) => {
+                let [x, y, w, h] = centred(r, w, h);
+                hw.place(x, y, Some((w, h)));
+            }
+            None => self.resize(ctx),
+        }
+    }
+}
+
+/// `r` (x, y, w, h) resized to `w` x `h` around the same centre.
+fn centred(r: [i32; 4], w: i32, h: i32) -> [i32; 4] {
+    let (cx, cy) = (r[0] + r[2] / 2, r[1] + r[3] / 2);
+    [cx - w / 2, cy - h / 2, w, h]
+}
+
+/// Resize for a new scaling now? Not while it keeps flipping (3 changes within a
+/// second) and the mouse is still dragging it; once let go, always.
+fn resize_now(changes: &mut Vec<f64>, now: f64, dragging: bool) -> bool {
+    changes.retain(|t| now - t < 1.0);
+    if dragging && changes.len() >= 3 {
+        return false;
+    }
+    changes.push(now);
+    true
+}
+
+/// Is the left mouse button held? (A pin being dragged doesn't get the events.)
+fn left_button_down() -> bool {
+    std::panic::catch_unwind(|| {
+        use device_query::{DeviceQuery, DeviceState};
+        DeviceState::new().get_mouse().button_pressed.get(1).copied().unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 impl eframe::App for Pin {
@@ -201,12 +250,19 @@ impl eframe::App for Pin {
                 self.zoom = fit.min(1.0);
             }
             self.resize(ctx);
+            self.sized_ppp = ctx.pixels_per_point();
         }
         // Moved onto a monitor with other scaling: keep the image at its real pixels.
         let ppp = ctx.pixels_per_point();
         if ppp != self.sized_ppp {
-            self.sized_ppp = ppp;
-            self.resize(ctx);
+            let now = ctx.input(|i| i.time);
+            if resize_now(&mut self.scale_changes, now, left_button_down()) {
+                self.sized_ppp = ppp;
+                self.fit_to_new_scale(ctx);
+            } else {
+                // Flipping while dragged along the edge: wait until it's let go.
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
         }
 
         let (esc, copy, scroll) = ctx.input(|i| {
@@ -309,5 +365,27 @@ impl eframe::App for Pin {
                     }
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resizing_keeps_the_centre() {
+        // 600x450 after Windows scaled it up; back to 400x300 around the same middle.
+        assert_eq!(centred([1000, 200, 600, 450], 400, 300), [1100, 275, 400, 300]);
+    }
+
+    #[test]
+    fn a_flipping_scale_waits_until_the_pin_is_let_go() {
+        let mut changes = Vec::new();
+        assert!(resize_now(&mut changes, 0.0, true));
+        assert!(resize_now(&mut changes, 0.1, true));
+        assert!(resize_now(&mut changes, 0.2, true));
+        assert!(!resize_now(&mut changes, 0.3, true), "a 4th flip within a second waits");
+        assert!(resize_now(&mut changes, 0.4, false), "let go: resize");
+        assert!(resize_now(&mut changes, 2.0, true), "a second later it's calm again");
     }
 }
