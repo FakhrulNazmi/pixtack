@@ -6,8 +6,9 @@ becomes that release's notes.
 
 ## Unreleased
 
-- **Less memory for pins:** a pin (or the Settings window) that sits idle for 2 seconds
-  hands its unused memory back to Windows: about 5 MB instead of 120 MB each.
+- **Less memory for pins:** a pin (or the Settings window) hands its start-up memory
+  back to Windows right after it appears, and again after 2 idle seconds: about 5 MB
+  instead of 120 MB each.
 
 ## 0.1.2
 

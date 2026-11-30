@@ -9,6 +9,9 @@ use eframe::egui;
 
 /// How long without input before trimming.
 const IDLE_SECS: f64 = 2.0;
+/// The first trim comes sooner: the driver's start-up memory is never needed again,
+/// so it only has to wait until the window has drawn itself.
+const FIRST_SECS: f64 = 0.3;
 
 #[derive(Default)]
 pub struct IdleTrim {
@@ -16,6 +19,8 @@ pub struct IdleTrim {
     last_input: f64,
     /// Trimmed since that input.
     done: bool,
+    /// Trimmed at least once.
+    trimmed_once: bool,
 }
 
 impl IdleTrim {
@@ -29,13 +34,15 @@ impl IdleTrim {
         if self.done {
             return;
         }
+        let wait = if self.trimmed_once { IDLE_SECS } else { FIRST_SECS };
         let idle = now - self.last_input;
-        if idle >= IDLE_SECS {
+        if idle >= wait {
             self.done = true;
+            self.trimmed_once = true;
             trim();
         } else {
             // egui only runs a frame on input, so ask for the one that trims.
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(IDLE_SECS - idle));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait - idle));
         }
     }
 }
@@ -59,17 +66,18 @@ mod tests {
     }
 
     #[test]
-    fn trims_once_after_two_idle_seconds_and_again_after_new_input() {
+    fn trims_right_after_opening_then_after_two_idle_seconds() {
         let ctx = egui::Context::default();
         let mut t = IdleTrim::default();
         frame(&mut t, &ctx, 0.0, vec![]);
-        frame(&mut t, &ctx, 1.0, vec![]);
-        assert!(!t.done, "not yet idle long enough");
-        frame(&mut t, &ctx, 2.1, vec![]);
-        assert!(t.done);
+        assert!(!t.done);
+        frame(&mut t, &ctx, 0.4, vec![]);
+        assert!(t.done, "the first trim comes right after opening");
         let moved = egui::Event::PointerMoved(egui::pos2(5.0, 5.0));
         frame(&mut t, &ctx, 3.0, vec![moved]);
         assert!(!t.done, "input wakes it up");
+        frame(&mut t, &ctx, 4.0, vec![]);
+        assert!(!t.done, "later trims wait for two idle seconds");
         frame(&mut t, &ctx, 5.1, vec![]);
         assert!(t.done);
     }
