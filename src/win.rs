@@ -61,6 +61,21 @@ impl Hwnd {
         None
     }
 
+    /// Keep the window's pixel size when it moves onto a monitor with other scaling.
+    ///
+    /// Windows asks the app to rescale (WM_GETDPISCALEDSIZE, WM_DPICHANGED) and winit
+    /// does. A pin or the overlay shows a screenshot pixel for pixel, so rescaling only
+    /// blurs it, and resizing it back while it's dragged across the edge made it
+    /// flicker. Answering "same size" and skipping the change keeps it as it is; egui
+    /// keeps drawing at the scaling the window opened with.
+    pub fn keep_size_on_dpi_change(self) {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+            SetWindowSubclass(self.0 as _, Some(keep_size_proc), 1, 0);
+        }
+    }
+
     /// Windows fades/zooms new windows in; the overlay must replace the screen at once.
     pub fn no_open_animation(self) {
         #[cfg(windows)]
@@ -76,6 +91,37 @@ impl Hwnd {
                 std::mem::size_of::<i32>() as u32,
             );
         }
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn keep_size_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::Foundation::{RECT, SIZE};
+    use windows_sys::Win32::UI::Shell::DefSubclassProc;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    const WM_DPICHANGED: u32 = 0x02E0;
+    const WM_GETDPISCALEDSIZE: u32 = 0x02E4;
+    match msg {
+        WM_GETDPISCALEDSIZE => {
+            // The size for the new scaling: the same as now.
+            let mut r: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut r) != 0 && lparam != 0 {
+                let size = lparam as *mut SIZE;
+                (*size).cx = r.right - r.left;
+                (*size).cy = r.bottom - r.top;
+                return 1;
+            }
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
+        WM_DPICHANGED => 0, // handled: don't rescale
+        _ => DefSubclassProc(hwnd, msg, wparam, lparam),
     }
 }
 

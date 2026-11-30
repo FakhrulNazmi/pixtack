@@ -821,6 +821,8 @@ fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Result<()> {
             let mut editor = Editor::new(cap.shot, cap.windows, app_outcome);
             if let Some(hwnd) = crate::win::Hwnd::of(cc) {
                 hwnd.no_open_animation();
+                // It spans monitors; a scaling change must not resize it.
+                hwnd.keep_size_on_dpi_change();
                 editor.placement =
                     Some(crate::win::Placement::new(hwnd, [ax, ay, aw, ah + 1]));
             }

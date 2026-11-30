@@ -77,8 +77,11 @@ fn run_shot(shot: Shot, at: Option<(i32, i32)>) -> Result<()> {
         options,
         Box::new(move |cc| {
             let hwnd = crate::win::Hwnd::of(cc);
-            if let (Some((x, y)), Some(hwnd)) = (at, hwnd) {
-                hwnd.place(x, y, None);
+            if let Some(hwnd) = hwnd {
+                hwnd.keep_size_on_dpi_change();
+                if let Some((x, y)) = at {
+                    hwnd.place(x, y, None);
+                }
             }
             let mut pin = Pin::new(shot);
             pin.hwnd = hwnd;
