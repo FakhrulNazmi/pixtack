@@ -61,7 +61,7 @@ icon to see its name and shortcut.
 | Move region | **Move** tool (default), drag inside |
 | Nudge region | arrow keys = 1 px, Shift+arrows = 10 px |
 | Resize by pixel | Ctrl+arrows (Shift for 10 px) |
-| Shapes | Shape (rectangle or ellipse: pick in the small bar under it) / Line / Arrow / Pen / Marker, drag inside the region |
+| Shapes | Shape (rectangle or ellipse, outline or filled: pick in the small bar under it) / Line / Arrow / Pen / Marker, drag inside the region |
 | Squares, circles, straight lines | hold **Shift** while drawing a rectangle, ellipse, line or arrow (lines snap to 45°) |
 | Bend a line or arrow | drag the white dot in its middle |
 | Move a mark | drag it (works with any tool; a dashed box shows what's under the mouse) |

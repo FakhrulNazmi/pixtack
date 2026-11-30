@@ -186,13 +186,14 @@ enum Effect {
 
 #[derive(Clone, PartialEq)]
 enum Mark {
-    /// A rectangle, or the ellipse inside it.
+    /// A rectangle, or the ellipse inside it; an outline or filled solid.
     Rect {
         a: Pos2,
         b: Pos2,
         color: Color32,
         width: f32,
         ellipse: bool,
+        filled: bool,
     },
     /// A line or arrow from `a` to `b` that passes through `mid`.
     /// Dragging `mid` off-centre bends it into a smooth curve.
@@ -837,6 +838,8 @@ struct Editor {
     eraser_area: bool,
     /// The Shape tool draws ellipses (true) or rectangles (false).
     ellipse: bool,
+    /// The Shape tool draws filled shapes (true) or outlines (false).
+    filled: bool,
     /// The style new text gets (and the picked text, when changed).
     text_style: TextStyle,
     /// Shift is held: draw squares, circles and 45° lines.
@@ -907,6 +910,7 @@ impl Editor {
             tall: None,
             eraser_area: false,
             ellipse: false,
+            filled: false,
             text_style: TextStyle::Plain,
             shift_down: false,
             palette_open: false,
@@ -932,6 +936,7 @@ impl Editor {
         self.width = st.width;
         self.eraser_area = st.eraser_area;
         self.ellipse = st.ellipse;
+        self.filled = st.filled;
         self.text_style = TextStyle::from_name(&st.text_style).unwrap_or(TextStyle::Plain);
         self.recent_colors = st
             .recent_colors
@@ -948,6 +953,7 @@ impl Editor {
             width: self.width,
             eraser_area: self.eraser_area,
             ellipse: self.ellipse,
+            filled: self.filled,
             text_style: self.text_style.name().to_owned(),
             recent_colors: self.recent_colors.iter().map(|c| c.to_srgba_unmultiplied()).collect(),
         }
@@ -1036,6 +1042,18 @@ impl Editor {
             self.snapshot();
             if let Some(Mark::Rect { ellipse: e, .. }) = self.marks.get_mut(i) {
                 *e = ellipse;
+            }
+        }
+    }
+
+    /// Draw filled shapes or outlines from now on; also changes the picked shape (one undo step).
+    fn set_fill(&mut self, filled: bool) {
+        self.filled = filled;
+        let Some(i) = self.picked else { return };
+        if matches!(self.marks.get(i), Some(Mark::Rect { filled: f, .. }) if *f != filled) {
+            self.snapshot();
+            if let Some(Mark::Rect { filled: f, .. }) = self.marks.get_mut(i) {
+                *f = filled;
             }
         }
     }
@@ -1802,6 +1820,7 @@ impl Editor {
                 color,
                 width,
                 ellipse: self.ellipse,
+                filled: self.filled,
             },
             Tool::Line | Tool::Arrow => Mark::Line {
                 a: p,
@@ -2056,7 +2075,18 @@ impl Editor {
         let base = self.marks.iter().any(|m| is_erase(Some(m))).then(|| out.clone());
         for mark in &self.marks {
             match mark {
-                Mark::Rect { a, b, color, width, ellipse } => {
+                Mark::Rect { a, b, color, filled: true, ellipse, .. } => {
+                    let r = Rect::from_two_pos(*a, *b);
+                    let ([x0, y0], [x1, y1]) = (to_px(r.min), to_px(r.max));
+                    let c = color.to_srgba_unmultiplied();
+                    if *ellipse {
+                        raster::fill_ellipse(&mut out, x0, y0, x1, y1, c);
+                    } else {
+                        let px = |v: f32| v.round().max(0.0) as u32;
+                        raster::fill_rect(&mut out, px(x0), px(y0), px(x1), px(y1), c);
+                    }
+                }
+                Mark::Rect { a, b, color, width, ellipse, .. } => {
                     let r = Rect::from_two_pos(*a, *b);
                     let pts: Vec<[f32; 2]> = if *ellipse {
                         ellipse_points(r).into_iter().map(to_px).collect()
@@ -2331,6 +2361,16 @@ fn dist_to_polyline(p: Pos2, pts: &[Pos2]) -> f32 {
 fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
     const SLACK: f32 = 5.0;
     match m {
+        Mark::Rect { a, b, filled: true, ellipse, .. } => {
+            // Solid: anywhere inside counts.
+            let r = Rect::from_two_pos(*a, *b).expand(SLACK);
+            if *ellipse {
+                let d = (p - r.center()) / (r.size() / 2.0).max(vec2(1.0, 1.0));
+                d.length() <= 1.0
+            } else {
+                r.contains(p)
+            }
+        }
         Mark::Rect { a, b, width, ellipse: true, .. } => {
             // Only the outline counts, like a rectangle's border.
             dist_to_polyline(p, &ellipse_points(Rect::from_two_pos(*a, *b))) <= width / 2.0 + SLACK
@@ -2425,7 +2465,15 @@ fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
             };
             p.image(tex, r, Rect::from_min_max(uv(r.min), uv(r.max)), Color32::WHITE);
         }
-        Mark::Rect { a, b, color, width, ellipse } => {
+        Mark::Rect { a, b, color, filled: true, ellipse, .. } => {
+            let r = Rect::from_two_pos(*a, *b);
+            if *ellipse {
+                p.add(egui::Shape::convex_polygon(ellipse_points(r), *color, Stroke::NONE));
+            } else {
+                p.rect_filled(r, 0.0, *color);
+            }
+        }
+        Mark::Rect { a, b, color, width, ellipse, .. } => {
             let r = Rect::from_two_pos(*a, *b);
             if *ellipse {
                 p.add(egui::Shape::line(ellipse_points(r), Stroke::new(*width, *color)));
@@ -3118,6 +3166,14 @@ impl Editor {
                                 if icon_toggle(ui, Icon::Ellipse, "Ellipse (Shift: circle)", e).clicked() {
                                     self.set_shape(true);
                                 }
+                                ui.separator();
+                                let f = self.filled;
+                                if icon_toggle(ui, Icon::Outline, "Outline", !f).clicked() {
+                                    self.set_fill(false);
+                                }
+                                if icon_toggle(ui, Icon::Filled, "Filled", f).clicked() {
+                                    self.set_fill(true);
+                                }
                             });
                         });
                     });
@@ -3249,6 +3305,8 @@ enum Icon {
     Move,
     Rect,
     Ellipse,
+    Outline,
+    Filled,
     Line,
     Arrow,
     Pen,
@@ -3390,6 +3448,12 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
                 ellipse_points(Rect::from_center_size(c, vec2(17.0, 13.0))),
                 s,
             ));
+        }
+        Icon::Outline => {
+            p.rect_stroke(Rect::from_center_size(c, vec2(14.0, 14.0)), 2.0, s);
+        }
+        Icon::Filled => {
+            p.rect_filled(Rect::from_center_size(c, vec2(14.0, 14.0)), 2.0, s.color);
         }
         Icon::Line => line(vec![pt(-7.0, 7.0), pt(7.0, -7.0)]),
         Icon::Arrow => {
@@ -3581,7 +3645,14 @@ mod tests {
     #[test]
     fn rectangles_are_hit_on_the_border_only() {
         let ctx = ctx();
-        let r = Mark::Rect { a: pos2(0.0, 0.0), b: pos2(100.0, 80.0), color: Color32::RED, width: 3.0, ellipse: false };
+        let r = Mark::Rect {
+            a: pos2(0.0, 0.0),
+            b: pos2(100.0, 80.0),
+            color: Color32::RED,
+            width: 3.0,
+            ellipse: false,
+            filled: false,
+        };
         assert!(mark_hit(&ctx, &r, pos2(0.0, 40.0)));
         assert!(mark_hit(&ctx, &r, pos2(50.0, 82.0)));
         assert!(!mark_hit(&ctx, &r, pos2(50.0, 40.0)));
@@ -3857,6 +3928,7 @@ mod tests {
             color: Color32::from_rgb(255, 0, 0),
             width: 3.0,
             ellipse: true,
+            filled: false,
         };
         assert!(mark_hit(&ctx, &m, pos2(20.0, 50.0)), "left edge of the curve");
         assert!(!mark_hit(&ctx, &m, pos2(100.0, 50.0)), "centre");
@@ -3896,6 +3968,62 @@ mod tests {
         assert_eq!(in_padding, [0, 0, 0, 255], "the box reaches into the padding");
     }
 
+    /// Filled shapes export solid (smooth ellipse edge) and are picked anywhere inside.
+    #[test]
+    fn filled_shapes_export_solid_and_are_picked_inside() {
+        let ctx = ctx();
+        let shape = |ellipse| Mark::Rect {
+            a: pos2(20.0, 20.0),
+            b: pos2(180.0, 80.0),
+            color: Color32::from_rgb(0, 0, 255),
+            width: 3.0,
+            ellipse,
+            filled: true,
+        };
+        let (rect, ell) = (shape(false), shape(true));
+        assert!(mark_hit(&ctx, &rect, pos2(100.0, 50.0)), "inside the rectangle");
+        assert!(mark_hit(&ctx, &ell, pos2(100.0, 50.0)), "inside the ellipse");
+        assert!(!mark_hit(&ctx, &ell, pos2(24.0, 24.0)), "the ellipse's corner is outside");
+
+        let render = |m| {
+            let mut ed = editor();
+            ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+            ed.push_mark(m);
+            ed.render()
+        };
+        let blue = [0, 0, 255, 255];
+        let white = [255, 255, 255, 255];
+        let out = render(rect);
+        assert_eq!(pixel(&out, 100, 50), blue);
+        assert_eq!(pixel(&out, 21, 21), blue, "rectangle corners are filled");
+        assert_eq!(pixel(&out, 19, 50), white);
+        let out = render(ell);
+        assert_eq!(pixel(&out, 100, 50), blue);
+        assert_eq!(pixel(&out, 22, 50), blue, "filled up to the left edge");
+        assert_eq!(pixel(&out, 22, 22), white, "corner stays clear");
+        let soft = out.rgba.chunks(4).filter(|p| p[0] > 20 && p[0] < 235).count();
+        assert!(soft > 50, "smooth (blended) edge pixels: {soft}");
+    }
+
+    #[test]
+    fn fill_switch_changes_the_picked_shape_with_undo() {
+        let mut ed = editor();
+        ed.push_mark(Mark::Rect {
+            a: pos2(10.0, 10.0),
+            b: pos2(60.0, 40.0),
+            color: Color32::RED,
+            width: 3.0,
+            ellipse: true,
+            filled: false,
+        });
+        ed.picked = Some(0);
+        ed.set_fill(true);
+        assert!(matches!(ed.marks[0], Mark::Rect { filled: true, ellipse: true, .. }));
+        assert!(ed.filled, "new shapes are filled too");
+        ed.undo();
+        assert!(matches!(ed.marks[0], Mark::Rect { filled: false, .. }));
+    }
+
     #[test]
     fn shape_switch_turns_the_picked_rectangle_into_an_ellipse_with_undo() {
         let mut ed = editor();
@@ -3905,6 +4033,7 @@ mod tests {
             color: Color32::RED,
             width: 3.0,
             ellipse: false,
+            filled: false,
         });
         ed.picked = Some(0);
         ed.set_shape(true);

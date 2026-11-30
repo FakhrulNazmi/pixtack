@@ -134,6 +134,25 @@ pub fn fill_rect(shot: &mut Shot, x0: u32, y0: u32, x1: u32, y1: u32, color: [u8
     }
 }
 
+/// Fill the ellipse inside (x0, y0)–(x1, y1) (pixel edges), with a smooth edge.
+pub fn fill_ellipse(shot: &mut Shot, x0: f32, y0: f32, x1: f32, y1: f32, color: [u8; 4]) {
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let (rx, ry) = (((x1 - x0) / 2.0).abs().max(0.5), ((y1 - y0) / 2.0).abs().max(0.5));
+    let (ya, yb) = ((cy - ry).floor().max(0.0) as i32, (cy + ry).ceil() as i32);
+    let (xa, xb) = ((cx - rx).floor().max(0.0) as i32, (cx + rx).ceil() as i32);
+    for y in ya..yb.min(shot.height as i32) {
+        for x in xa..xb.min(shot.width as i32) {
+            // Distance (in pixels, roughly) from the pixel centre to the edge.
+            let (dx, dy) = ((x as f32 + 0.5 - cx) / rx, (y as f32 + 0.5 - cy) / ry);
+            let d = (dx * dx + dy * dy).sqrt();
+            let coverage = (0.5 + (1.0 - d) * rx.min(ry)).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                blend(shot, x, y, color, coverage);
+            }
+        }
+    }
+}
+
 /// Width and height (pixels) of text as `draw_text` lays it out.
 pub fn text_size(font: &ab_glyph::FontRef, text: &str, px_size: f32) -> (f32, f32) {
     use ab_glyph::{Font, ScaleFont};

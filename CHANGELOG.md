@@ -6,6 +6,8 @@ becomes that release's notes.
 
 ## Unreleased
 
+- **Filled shapes:** the bar under the Shape button has Outline and Filled, for solid
+  rectangles and ellipses in the current color.
 - **Less memory for pins:** a pin (or the Settings window) hands its start-up memory
   back to Windows right after it appears, and again after 2 idle seconds: about 5 MB
   instead of 120 MB each.
