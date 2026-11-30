@@ -4,7 +4,9 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 1.0.0
+
+The first stable release: screenshot, annotate, pin and scrolling capture are complete.
 
 - **Filled shapes:** the bar under the Shape button has Outline and Filled, for solid
   rectangles and ellipses in the current color.
