@@ -4,7 +4,7 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 1.2.0
 
 - **Resize shapes:** a picked rectangle, ellipse, mosaic or blur has grips on its corners
   and edges; drag one to resize it. Shift on a corner keeps it a square or circle, and
