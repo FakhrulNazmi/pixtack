@@ -253,6 +253,8 @@ enum Drag {
     Bend(usize),
     /// Moving an existing mark; `last` is the pointer position of the previous frame.
     MoveMark { index: usize, last: Pos2 },
+    /// Dragging a grip of the picked rectangle / ellipse / mosaic / blur box.
+    ResizeMark { index: usize, edges: Edges },
     Resize(Edges),
     Move { start: Rect, from: Pos2 },
 }
@@ -2025,7 +2027,18 @@ impl Editor {
         )
     }
 
+    /// A resize grip of the picked box-shaped mark under `p`, if any.
+    fn mark_grip_at(&self, p: Pos2) -> Option<(usize, Edges)> {
+        let i = self.picked?;
+        let r = self.marks.get(i).and_then(mark_box)?;
+        grip_at(r, p).map(|e| (i, e))
+    }
+
     fn begin_drag(&mut self, ctx: &egui::Context, sel: Rect, o: Pos2) -> Drag {
+        if let Some((index, edges)) = self.mark_grip_at(o).filter(|_| self.tool != Tool::Eraser) {
+            self.snapshot();
+            return Drag::ResizeMark { index, edges };
+        }
         if let Some(e) = grip_at(sel, o) {
             return Drag::Resize(e);
         }
@@ -2066,29 +2079,22 @@ impl Editor {
         match self.drag {
             Drag::None => {}
             Drag::Resize(mut e) => {
-                let p = p.clamp(screen.min, screen.max);
-                let mut r = sel;
-                if e.l {
-                    r.min.x = p.x;
-                }
-                if e.r {
-                    r.max.x = p.x;
-                }
-                if e.t {
-                    r.min.y = p.y;
-                }
-                if e.b {
-                    r.max.y = p.y;
-                }
-                // Dragging past the opposite side flips which side we hold.
-                if r.min.x > r.max.x {
-                    std::mem::swap(&mut e.l, &mut e.r);
-                }
-                if r.min.y > r.max.y {
-                    std::mem::swap(&mut e.t, &mut e.b);
-                }
+                let r = resize_rect(sel, &mut e, p.clamp(screen.min, screen.max));
                 self.drag = Drag::Resize(e);
-                self.selection = Some(Rect::from_two_pos(r.min, r.max));
+                self.selection = Some(r);
+            }
+            Drag::ResizeMark { index, mut edges } => {
+                let p = p.clamp(sel.min, sel.max);
+                let Some(m) = self.marks.get_mut(index) else { return };
+                let Some(r) = mark_box(m) else { return };
+                let r = resize_rect(r, &mut edges, p);
+                if let Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } = m {
+                    (*a, *b) = (r.min, r.max);
+                }
+                if matches!(m, Mark::Effect { .. }) {
+                    self.effects_dirty = true; // follow the mouse (throttled in update)
+                }
+                self.drag = Drag::ResizeMark { index, edges };
             }
             Drag::Move { start, from } => {
                 let r = start.translate(p - from);
@@ -2137,7 +2143,9 @@ impl Editor {
     }
 
     fn end_drag(&mut self) {
-        if let Drag::MoveMark { index, .. } | Drag::Bend(index) = self.drag {
+        if let Drag::MoveMark { index, .. } | Drag::ResizeMark { index, .. } | Drag::Bend(index) =
+            self.drag
+        {
             self.drop_snapshot_if_unchanged();
             if matches!(self.marks.get(index), Some(Mark::Effect { .. })) {
                 self.effects_dirty = true; // re-apply the mosaic/blur at its new spot
@@ -2167,12 +2175,15 @@ impl Editor {
 
     fn cursor(&self, ctx: &egui::Context, sel: Rect, hover: Pos2) -> CursorIcon {
         match self.drag {
-            Drag::Resize(e) => return edge_cursor(e),
+            Drag::Resize(e) | Drag::ResizeMark { edges: e, .. } => return edge_cursor(e),
             Drag::Move { .. } | Drag::Bend(_) | Drag::MoveMark { .. } => {
                 return CursorIcon::Grabbing
             }
             Drag::Draw => return CursorIcon::Crosshair,
             Drag::None => {}
+        }
+        if let Some((_, e)) = self.mark_grip_at(hover).filter(|_| self.tool != Tool::Eraser) {
+            return edge_cursor(e);
         }
         if let Some(e) = grip_at(sel, hover) {
             return edge_cursor(e);
@@ -2382,6 +2393,39 @@ fn grips(sel: Rect) -> [(Pos2, Edges); 8] {
         (sel.left_bottom(), e(true, false, false, true)),
         (pos2(sel.min.x, c.y), e(true, false, false, false)),
     ]
+}
+
+/// The rectangle of a mark that can be resized with grips.
+fn mark_box(m: &Mark) -> Option<Rect> {
+    match m {
+        Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } => Some(Rect::from_two_pos(*a, *b)),
+        _ => None,
+    }
+}
+
+/// Move the sides of `r` held by `e` to `p`. Dragging past the opposite
+/// side flips which side is held.
+fn resize_rect(r: Rect, e: &mut Edges, p: Pos2) -> Rect {
+    let mut r = r;
+    if e.l {
+        r.min.x = p.x;
+    }
+    if e.r {
+        r.max.x = p.x;
+    }
+    if e.t {
+        r.min.y = p.y;
+    }
+    if e.b {
+        r.max.y = p.y;
+    }
+    if r.min.x > r.max.x {
+        std::mem::swap(&mut e.l, &mut e.r);
+    }
+    if r.min.y > r.max.y {
+        std::mem::swap(&mut e.t, &mut e.b);
+    }
+    Rect::from_two_pos(r.min, r.max)
 }
 
 fn grip_at(sel: Rect, p: Pos2) -> Option<Edges> {
@@ -3060,7 +3104,7 @@ impl Editor {
                 // Dashed outline around the picked mark and the one under the mouse
                 // (while dragging a mark: around that one).
                 let dragged = match self.drag {
-                    Drag::MoveMark { index, .. } => Some(index),
+                    Drag::MoveMark { index, .. } | Drag::ResizeMark { index, .. } => Some(index),
                     _ => None,
                 };
                 if self.editing && (matches!(self.drag, Drag::None) || dragged.is_some()) {
@@ -3112,6 +3156,15 @@ impl Editor {
                         let r = Rect::from_center_size(g, vec2(GRIP * 2.0, GRIP * 2.0));
                         painter.rect_filled(r, 0.0, Color32::WHITE);
                         painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, ACCENT));
+                    }
+                    // Grips on the picked box, to resize it.
+                    let picked_box = self.picked.and_then(|i| self.marks.get(i)).and_then(mark_box);
+                    if let (Some(b), true) = (picked_box, self.tool != Tool::Eraser) {
+                        for (g, _) in grips(b) {
+                            let r = Rect::from_center_size(g, vec2(GRIP * 2.0, GRIP * 2.0));
+                            painter.rect_filled(r, 0.0, ACCENT);
+                            painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, Color32::WHITE));
+                        }
                     }
                 }
                 let (x0, y0, x1, y1) = self.px_rect(sel);
@@ -4506,6 +4559,47 @@ mod tests {
         assert!(matches!(ed.marks[0], Mark::Line { a, .. } if a == pos2(10.0, 10.0)), "not moved");
         assert_eq!(ed.picked, None, "an eraser stroke isn't selected");
         assert!(!mark_hit(&ctx, &ed.marks[1], pos2(70.0, 11.0)));
+    }
+
+    #[test]
+    fn picked_box_resizes_from_its_grips_with_undo() {
+        let ctx = ctx();
+        let mut ed = editor();
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        ed.push_mark(Mark::Rect {
+            a: pos2(20.0, 20.0),
+            b: pos2(60.0, 50.0),
+            color: Color32::RED,
+            width: 2.0,
+            ellipse: false,
+            filled: false,
+        });
+        let original = ed.marks.clone();
+
+        // Not picked: no grips, pressing the corner moves the box instead.
+        assert!(ed.mark_grip_at(pos2(60.0, 50.0)).is_none());
+        ed.picked = Some(0);
+
+        // Drag the bottom-right corner out.
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(60.0, 50.0));
+        assert!(matches!(ed.drag, Drag::ResizeMark { index: 0, .. }));
+        ed.continue_drag(pos2(90.0, 70.0), sel);
+        ed.end_drag();
+        let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*a, *b), (pos2(20.0, 20.0), pos2(90.0, 70.0)));
+
+        // The left edge grip dragged past the right side flips the box.
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(20.0, 45.0));
+        assert!(matches!(ed.drag, Drag::ResizeMark { .. }));
+        ed.continue_drag(pos2(120.0, 45.0), sel);
+        ed.end_drag();
+        let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*a, *b), (pos2(90.0, 20.0), pos2(120.0, 70.0)));
+
+        ed.undo();
+        ed.undo();
+        assert!(ed.marks == original, "undo restores the size");
     }
 
     #[test]
