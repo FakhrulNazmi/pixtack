@@ -10,7 +10,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Formatting
+        run: cargo fmt -- --check
       - name: Test
         run: cargo test --release
       - name: Build

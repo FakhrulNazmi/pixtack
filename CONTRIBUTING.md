@@ -34,6 +34,7 @@ sudo apt install libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev \
 ## Testing
 
 ```bash
+cargo fmt
 cargo test --release
 cargo clippy --release -- -D warnings
 ```
@@ -54,7 +55,7 @@ log of the stitcher's decisions and the stitched result.
 
 1. Fork the repository and make a branch.
 2. Keep the change focused; add or update a test when you change behaviour.
-3. Run `cargo test` and `cargo clippy` (CI runs both on Windows for every push).
+3. Run `cargo fmt`, `cargo test` and `cargo clippy` (CI checks all three on Windows for every push).
 4. If you added or updated a dependency, run `python scripts/third_party.py` and commit
    the regenerated `THIRD-PARTY.md` and `THIRD-PARTY-LICENSES.txt` (CI checks they're up
    to date). New dependencies must have a GPL-3.0-compatible licence (MIT, Apache-2.0,
