@@ -81,7 +81,13 @@ background process (`daemon`) owns the tray icon and hotkeys and starts the othe
 | File | Job |
 |---|---|
 | `main.rs` | commands, Windows DPI setup |
-| `editor.rs` | full-screen overlay: selection, tools, magnifier, toolbars, pin editing, tall-image mode |
+| `editor/mod.rs` | full-screen overlay: the editor's state, selection, history, picking, text, dragging |
+| `editor/capture.rs` | grabbing the monitors and opening the overlay (also for pin editing and tall images) |
+| `editor/marks.rs` | the marks (shapes, text, steps…): geometry, hit-testing, drawing them on screen |
+| `editor/render.rs` | the exported image with marks burnt in; mosaic / blur |
+| `editor/ui.rs` | the frame loop: keyboard, mouse, canvas, magnifier, toolbars |
+| `editor/toolbar.rs` | toolbar icons, buttons and the colour palette |
+| `editor/tests.rs` | editor tests, driving the real UI with simulated input |
 | `raster.rs` | burns annotations into the exported pixels; clipboard note/swatch images |
 | `pin.rs` | borderless always-on-top image window, clipboard pinning |
 | `output.rs` | clipboard, saving (PNG/JPG, dialog or straight into a folder), starting pins and the editor |
