@@ -23,7 +23,11 @@ pub fn run() -> Result<()> {
         "pixtack-settings",
         options,
         Box::new(|_cc| {
-            Ok(Box::new(Window::new(Settings::load(), settings::settings_path(), hotkey_free)))
+            Ok(Box::new(Window::new(
+                Settings::load(),
+                settings::settings_path(),
+                hotkey_free,
+            )))
         }),
     )
     .map_err(|e| anyhow!("window error: {e}"))
@@ -34,7 +38,9 @@ pub fn run() -> Result<()> {
 fn hotkey_free(hk: &Hotkey) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
-        let Some(key) = hk.to_global() else { return Ok(()) };
+        let Some(key) = hk.to_global() else {
+            return Ok(());
+        };
         let manager = global_hotkey::GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         match manager.register(key) {
             Ok(()) => {
@@ -84,7 +90,16 @@ impl eframe::App for Window {
 
 impl Window {
     fn new(s: Settings, path: PathBuf, check: fn(&Hotkey) -> Result<(), String>) -> Self {
-        Window { s, path, changing: None, hotkey_error: None, save_error: None, check, close: false, idle: Default::default() }
+        Window {
+            s,
+            path,
+            changing: None,
+            hotkey_error: None,
+            save_error: None,
+            check,
+            close: false,
+            idle: Default::default(),
+        }
     }
 
     fn hotkey_mut(&mut self, which: Which) -> &mut Hotkey {
@@ -104,11 +119,17 @@ impl Window {
                 .events
                 .iter()
                 .filter_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
                     _ => None,
                 })
                 .collect();
-            i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+            i.events
+                .retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
             keys
         });
         for (key, mods) in pressed {
@@ -120,7 +141,8 @@ impl Window {
                 }
                 _ => {
                     let Some(hk) = Hotkey::from_egui(key, mods) else {
-                        self.hotkey_error = Some(format!("{} can't be used as a hotkey", key.name()));
+                        self.hotkey_error =
+                            Some(format!("{} can't be used as a hotkey", key.name()));
                         continue; // keep waiting for a usable key
                     };
                     match self.check_new(which, &hk) {
@@ -139,7 +161,10 @@ impl Window {
 
     fn check_new(&self, which: Which, hk: &Hotkey) -> Result<(), String> {
         if hk.needs_modifier() {
-            return Err(format!("Add Ctrl or Alt to {} (it would block typing)", hk.key));
+            return Err(format!(
+                "Add Ctrl or Alt to {} (it would block typing)",
+                hk.key
+            ));
         }
         let (other, other_name) = match which {
             Which::Capture => (&self.s.pin_hotkey, "Pin clipboard"),
@@ -184,12 +209,19 @@ impl Window {
             ui.spacing_mut().item_spacing.y = 6.0;
 
             ui.heading("Hotkeys");
-            egui::Grid::new("hotkeys").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
-                self.hotkey_row(ui, Which::Capture, "Capture");
-                self.hotkey_row(ui, Which::Pin, "Pin clipboard");
-            });
+            egui::Grid::new("hotkeys")
+                .num_columns(3)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    self.hotkey_row(ui, Which::Capture, "Capture");
+                    self.hotkey_row(ui, Which::Pin, "Pin clipboard");
+                });
             if self.changing.is_some() {
-                ui.label(RichText::new("Esc = cancel, Backspace = no hotkey").weak().small());
+                ui.label(
+                    RichText::new("Esc = cancel, Backspace = no hotkey")
+                        .weak()
+                        .small(),
+                );
             }
             if let Some(e) = &self.hotkey_error {
                 ui.colored_label(Color32::from_rgb(235, 87, 87), e);
@@ -232,11 +264,17 @@ impl Window {
             ui.separator();
 
             ui.heading("Startup");
-            ui.checkbox(&mut self.s.start_with_windows, "Start Pixtack when Windows starts");
+            ui.checkbox(
+                &mut self.s.start_with_windows,
+                "Start Pixtack when Windows starts",
+            );
             ui.separator();
 
             ui.heading("Editor");
-            ui.checkbox(&mut self.s.remember_tool, "Remember the last tool, color and size");
+            ui.checkbox(
+                &mut self.s.remember_tool,
+                "Remember the last tool, color and size",
+            );
 
             ui.add_space(8.0);
             if let Some(e) = &self.save_error {
@@ -259,7 +297,10 @@ impl Window {
                     let _ = std::process::Command::new("explorer").arg(&dir).spawn();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("Save").strong())).clicked() {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Save").strong()))
+                        .clicked()
+                    {
                         self.save();
                     }
                     if ui.button("Cancel").clicked() {
@@ -277,7 +318,10 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, Pos2};
 
     fn temp_path(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("pixtack-settings-window-{}-{name}.toml", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "pixtack-settings-window-{}-{name}.toml",
+            std::process::id()
+        ))
     }
 
     fn window(path: PathBuf) -> Window {
@@ -286,7 +330,10 @@ mod tests {
 
     fn run(w: &mut Window, ctx: &egui::Context, events: Vec<Event>) {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(470.0, 450.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(470.0, 450.0),
+            )),
             events,
             ..Default::default()
         };
@@ -294,12 +341,28 @@ mod tests {
     }
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
-        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
     }
 
     /// Click wherever `label` is: find it by clicking down the window's rows.
-    fn click_text(w: &mut Window, ctx: &egui::Context, x_range: std::ops::Range<i32>, done: impl Fn(&Window) -> bool) -> bool {
-        let click = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    fn click_text(
+        w: &mut Window,
+        ctx: &egui::Context,
+        x_range: std::ops::Range<i32>,
+        done: impl Fn(&Window) -> bool,
+    ) -> bool {
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
         for y in (0..450).step_by(5) {
             for x in x_range.clone().step_by(8) {
                 let p = Pos2::new(x as f32, y as f32);
@@ -314,7 +377,13 @@ mod tests {
         false
     }
 
-    const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
+    const CTRL_SHIFT: Modifiers = Modifiers {
+        alt: false,
+        ctrl: true,
+        shift: true,
+        mac_cmd: false,
+        command: true,
+    };
 
     #[test]
     fn change_a_hotkey_with_the_mouse_and_keyboard_then_save() {
@@ -323,13 +392,17 @@ mod tests {
         let mut w = window(path.clone());
         run(&mut w, &ctx, vec![]);
         // Click the first "Change" button (the Capture row).
-        assert!(click_text(&mut w, &ctx, 300..470, |w| w.changing == Some(Which::Capture)));
+        assert!(click_text(&mut w, &ctx, 300..470, |w| w.changing
+            == Some(Which::Capture)));
         run(&mut w, &ctx, vec![key(Key::A, CTRL_SHIFT)]);
         assert_eq!(w.changing, None);
         assert_eq!(w.s.capture_hotkey.to_string(), "Ctrl+Shift+A");
         w.save();
         assert!(w.close);
-        assert_eq!(Settings::load_from(&path).capture_hotkey.to_string(), "Ctrl+Shift+A");
+        assert_eq!(
+            Settings::load_from(&path).capture_hotkey.to_string(),
+            "Ctrl+Shift+A"
+        );
         let _ = std::fs::remove_file(path);
     }
 
@@ -366,6 +439,9 @@ mod tests {
         w.changing = Some(Which::Capture);
         run(&mut w, &ctx, vec![key(Key::F9, Modifiers::NONE)]);
         assert_eq!(w.s.capture_hotkey.to_string(), "F1");
-        assert_eq!(w.hotkey_error.as_deref(), Some("F9 is already used by another app"));
+        assert_eq!(
+            w.hotkey_error.as_deref(),
+            Some("F9 is already used by another app")
+        );
     }
 }

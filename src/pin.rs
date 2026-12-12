@@ -133,7 +133,10 @@ impl Pin {
             return;
         };
         let ppp = ctx.pixels_per_point();
-        let (x, y) = ((rect.min.x * ppp).round() as i32, (rect.min.y * ppp).round() as i32);
+        let (x, y) = (
+            (rect.min.x * ppp).round() as i32,
+            (rect.min.y * ppp).round() as i32,
+        );
         match output::spawn_edit(&self.shot, x, y) {
             Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(e) => crate::log::alert(&format!("Pixtack couldn't open the editor:\n\n{e:#}")),
@@ -227,7 +230,12 @@ fn resize_now(changes: &mut Vec<f64>, now: f64, dragging: bool) -> bool {
 fn left_button_down() -> bool {
     std::panic::catch_unwind(|| {
         use device_query::{DeviceQuery, DeviceState};
-        DeviceState::new().get_mouse().button_pressed.get(1).copied().unwrap_or(false)
+        DeviceState::new()
+            .get_mouse()
+            .button_pressed
+            .get(1)
+            .copied()
+            .unwrap_or(false)
     })
     .unwrap_or(false)
 }
@@ -353,8 +361,12 @@ impl eframe::App for Pin {
                     }
                     if ui.button("Save as…").clicked() {
                         ui.close_menu();
-                        if let Err(e) = output::save_dialog(&self.shot, &crate::settings::Settings::load()) {
-                            crate::log::alert(&format!("Pixtack couldn't save the image:\n\n{e:#}"));
+                        if let Err(e) =
+                            output::save_dialog(&self.shot, &crate::settings::Settings::load())
+                        {
+                            crate::log::alert(&format!(
+                                "Pixtack couldn't save the image:\n\n{e:#}"
+                            ));
                         }
                     }
                     if ui.button("Reset zoom").clicked() {
@@ -378,7 +390,10 @@ mod tests {
     #[test]
     fn resizing_keeps_the_centre() {
         // 600x450 after Windows scaled it up; back to 400x300 around the same middle.
-        assert_eq!(centred([1000, 200, 600, 450], 400, 300), [1100, 275, 400, 300]);
+        assert_eq!(
+            centred([1000, 200, 600, 450], 400, 300),
+            [1100, 275, 400, 300]
+        );
     }
 
     #[test]
@@ -387,8 +402,14 @@ mod tests {
         assert!(resize_now(&mut changes, 0.0, true));
         assert!(resize_now(&mut changes, 0.1, true));
         assert!(resize_now(&mut changes, 0.2, true));
-        assert!(!resize_now(&mut changes, 0.3, true), "a 4th flip within a second waits");
+        assert!(
+            !resize_now(&mut changes, 0.3, true),
+            "a 4th flip within a second waits"
+        );
         assert!(resize_now(&mut changes, 0.4, false), "let go: resize");
-        assert!(resize_now(&mut changes, 2.0, true), "a second later it's calm again");
+        assert!(
+            resize_now(&mut changes, 2.0, true),
+            "a second later it's calm again"
+        );
     }
 }

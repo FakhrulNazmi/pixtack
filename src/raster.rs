@@ -137,7 +137,10 @@ pub fn fill_rect(shot: &mut Shot, x0: u32, y0: u32, x1: u32, y1: u32, color: [u8
 /// Fill the ellipse inside (x0, y0)–(x1, y1) (pixel edges), with a smooth edge.
 pub fn fill_ellipse(shot: &mut Shot, x0: f32, y0: f32, x1: f32, y1: f32, color: [u8; 4]) {
     let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    let (rx, ry) = (((x1 - x0) / 2.0).abs().max(0.5), ((y1 - y0) / 2.0).abs().max(0.5));
+    let (rx, ry) = (
+        ((x1 - x0) / 2.0).abs().max(0.5),
+        ((y1 - y0) / 2.0).abs().max(0.5),
+    );
     let (ya, yb) = ((cy - ry).floor().max(0.0) as i32, (cy + ry).ceil() as i32);
     let (xa, xb) = ((cx - rx).floor().max(0.0) as i32, (cx + rx).ceil() as i32);
     for y in ya..yb.min(shot.height as i32) {
@@ -496,7 +499,11 @@ mod blur_tests {
         for y in 0..rh {
             for x in 0..rw {
                 let i = ((y0 as usize + y) * w + x0 as usize + x) * 4;
-                buf.push([shot.rgba[i] as f32, shot.rgba[i + 1] as f32, shot.rgba[i + 2] as f32]);
+                buf.push([
+                    shot.rgba[i] as f32,
+                    shot.rgba[i + 1] as f32,
+                    shot.rgba[i + 2] as f32,
+                ]);
             }
         }
         let pass = |buf: &mut Vec<[f32; 3]>, start: usize, stride: usize, len: usize| {
@@ -544,19 +551,35 @@ mod blur_tests {
                 (seed >> 16) as u8
             })
             .collect();
-        Shot { width: w, height: h, rgba }
+        Shot {
+            width: w,
+            height: h,
+            rgba,
+        }
     }
 
     #[test]
     fn fast_blur_matches_the_original() {
-        for (x0, y0, x1, y1, r) in [(10, 5, 150, 90, 6), (0, 0, 160, 100, 15), (40, 30, 47, 33, 3)] {
+        for (x0, y0, x1, y1, r) in [
+            (10, 5, 150, 90, 6),
+            (0, 0, 160, 100, 15),
+            (40, 30, 47, 33, 3),
+        ] {
             let mut a = noisy(160, 100);
             let mut b = a.clone();
             blur(&mut a, x0, y0, x1, y1, r);
             reference_blur(&mut b, x0, y0, x1, y1, r);
-            let worst = a.rgba.iter().zip(&b.rgba).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
-            assert!(worst <= 1, "region {x0},{y0}-{x1},{y1} r{r}: differs by {worst}");
+            let worst = a
+                .rgba
+                .iter()
+                .zip(&b.rgba)
+                .map(|(p, q)| p.abs_diff(*q))
+                .max()
+                .unwrap();
+            assert!(
+                worst <= 1,
+                "region {x0},{y0}-{x1},{y1} r{r}: differs by {worst}"
+            );
         }
     }
 }
-

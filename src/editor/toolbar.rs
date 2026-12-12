@@ -57,7 +57,12 @@ pub(super) const PRESET_COLORS: [(&str, [u8; 3]); 10] = [
 pub(super) const RECENT_COLORS: usize = 3;
 
 /// The toolbar's colour button: the current colour and a small arrow.
-pub(super) fn color_button(ui: &mut egui::Ui, color: Color32, open: bool, tip: &str) -> egui::Response {
+pub(super) fn color_button(
+    ui: &mut egui::Ui,
+    color: Color32,
+    open: bool,
+    tip: &str,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(44.0, ICON_BTN - 8.0), egui::Sense::click());
     let resp = resp.on_hover_text(tip);
     if ui.is_rect_visible(rect) {
@@ -73,21 +78,38 @@ pub(super) fn color_button(ui: &mut egui::Ui, color: Color32, open: bool, tip: &
         let tri = if open {
             vec![c + vec2(-4.0, 2.0), c + vec2(4.0, 2.0), c + vec2(0.0, -3.0)]
         } else {
-            vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)]
+            vec![
+                c + vec2(-4.0, -2.0),
+                c + vec2(4.0, -2.0),
+                c + vec2(0.0, 3.0),
+            ]
         };
-        let fg = if open { ACCENT } else { ui.visuals().strong_text_color() };
+        let fg = if open {
+            ACCENT
+        } else {
+            ui.visuals().strong_text_color()
+        };
         p.add(egui::Shape::convex_polygon(tri, fg, Stroke::NONE));
     }
     resp
 }
 
 /// One colour in the palette; the current one has a ring.
-pub(super) fn swatch(ui: &mut egui::Ui, color: Color32, current: bool, tip: &str) -> egui::Response {
+pub(super) fn swatch(
+    ui: &mut egui::Ui,
+    color: Color32,
+    current: bool,
+    tip: &str,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
     let resp = resp.on_hover_text(tip);
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let inner = if resp.hovered() { rect } else { rect.shrink(1.0) };
+        let inner = if resp.hovered() {
+            rect
+        } else {
+            rect.shrink(1.0)
+        };
         p.rect_filled(inner, 5.0, color);
         p.rect_stroke(inner, 5.0, Stroke::new(1.0_f32, Color32::from_gray(110)));
         if current {
@@ -101,7 +123,12 @@ pub(super) fn swatch(ui: &mut egui::Ui, color: Color32, current: bool, tip: &str
 }
 
 /// Like `icon_button`, highlighted while `selected` (the active tool).
-pub(super) fn icon_toggle(ui: &mut egui::Ui, icon: Icon, tip: &str, selected: bool) -> egui::Response {
+pub(super) fn icon_toggle(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tip: &str,
+    selected: bool,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ICON_BTN, ICON_BTN), egui::Sense::click());
     let resp = resp.on_hover_text(tip);
     if ui.is_rect_visible(rect) {
@@ -182,25 +209,55 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             p.line_segment([pt(-7.0, 3.0), pt(7.0, -3.0)], wide);
         }
         Icon::Text => {
-            p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(19.0), s.color);
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "A",
+                FontId::proportional(19.0),
+                s.color,
+            );
         }
         Icon::Step => {
             p.circle_filled(c, 9.0, s.color);
-            p.text(c, Align2::CENTER_CENTER, "1", FontId::proportional(13.0), contrast(s.color));
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "1",
+                FontId::proportional(13.0),
+                contrast(s.color),
+            );
         }
         Icon::TextPlain => {
-            p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(18.0), s.color);
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "A",
+                FontId::proportional(18.0),
+                s.color,
+            );
         }
         Icon::TextOutline => {
             let f = FontId::proportional(18.0);
             for (dx, dy) in OUTLINE_DIRS {
-                p.text(c + vec2(dx, dy) * 1.3, Align2::CENTER_CENTER, "A", f.clone(), s.color);
+                p.text(
+                    c + vec2(dx, dy) * 1.3,
+                    Align2::CENTER_CENTER,
+                    "A",
+                    f.clone(),
+                    s.color,
+                );
             }
             p.text(c, Align2::CENTER_CENTER, "A", f, Color32::WHITE);
         }
         Icon::TextBox => {
             p.rect_filled(Rect::from_center_size(c, vec2(18.0, 18.0)), 3.0, s.color);
-            p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(15.0), Color32::WHITE);
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "A",
+                FontId::proportional(15.0),
+                Color32::WHITE,
+            );
         }
         Icon::EraseBrush => {
             // A dot: the round brush.
@@ -211,12 +268,25 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Eraser => {
             // A block eraser tilted 45°, its rubber end filled, resting on a line.
-            let (u, v) = (vec2(1.0, -1.0) * std::f32::consts::FRAC_1_SQRT_2, vec2(1.0, 1.0) * std::f32::consts::FRAC_1_SQRT_2);
+            let (u, v) = (
+                vec2(1.0, -1.0) * std::f32::consts::FRAC_1_SQRT_2,
+                vec2(1.0, 1.0) * std::f32::consts::FRAC_1_SQRT_2,
+            );
             let mid = pt(0.0, -1.0);
             let corner = |a: f32, b: f32| mid + u * a + v * b;
-            let body = vec![corner(8.0, 4.0), corner(8.0, -4.0), corner(-8.0, -4.0), corner(-8.0, 4.0)];
+            let body = vec![
+                corner(8.0, 4.0),
+                corner(8.0, -4.0),
+                corner(-8.0, -4.0),
+                corner(-8.0, 4.0),
+            ];
             p.add(egui::Shape::convex_polygon(
-                vec![corner(-1.0, 4.0), corner(-1.0, -4.0), corner(-8.0, -4.0), corner(-8.0, 4.0)],
+                vec![
+                    corner(-1.0, 4.0),
+                    corner(-1.0, -4.0),
+                    corner(-8.0, -4.0),
+                    corner(-8.0, 4.0),
+                ],
                 s.color,
                 Stroke::NONE,
             ));
@@ -247,7 +317,11 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Undo | Icon::Redo => {
             // A curved arrow: arc over the top, arrowhead on the left (undo) or right (redo).
-            let dir = if matches!(icon, Icon::Undo) { 1.0 } else { -1.0 };
+            let dir = if matches!(icon, Icon::Undo) {
+                1.0
+            } else {
+                -1.0
+            };
             let r = 6.0;
             let arc: Vec<Pos2> = (0..=14)
                 .map(|i| {
@@ -273,28 +347,44 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             let ctx = p.ctx();
             let px = (SIZE * ctx.pixels_per_point()).round() as u32;
             let id = egui::Id::new(("pixtack-pin-icon", px));
-            let tex = ctx.data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
-                let t = ctx.load_texture(
-                    "pin-icon",
-                    crate::icon::pin_image(px),
-                    egui::TextureOptions::LINEAR,
-                );
-                ctx.data_mut(|d| d.insert_temp(id, t.clone()));
-                t
-            });
+            let tex = ctx
+                .data(|d| d.get_temp::<TextureHandle>(id))
+                .unwrap_or_else(|| {
+                    let t = ctx.load_texture(
+                        "pin-icon",
+                        crate::icon::pin_image(px),
+                        egui::TextureOptions::LINEAR,
+                    );
+                    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+                    t
+                });
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            p.image(tex.id(), Rect::from_center_size(c, vec2(SIZE, SIZE)), uv, s.color);
+            p.image(
+                tex.id(),
+                Rect::from_center_size(c, vec2(SIZE, SIZE)),
+                uv,
+                s.color,
+            );
         }
         Icon::Save => {
             // Down arrow into a tray.
             line(vec![pt(0.0, -8.0), pt(0.0, 3.0)]);
             line(vec![pt(-4.0, -1.0), pt(0.0, 3.0), pt(4.0, -1.0)]);
-            line(vec![pt(-8.0, 2.0), pt(-8.0, 7.5), pt(8.0, 7.5), pt(8.0, 2.0)]);
+            line(vec![
+                pt(-8.0, 2.0),
+                pt(-8.0, 7.5),
+                pt(8.0, 7.5),
+                pt(8.0, 2.0),
+            ]);
         }
         Icon::Ocr => {
             // Scan corners around a "T": text being read.
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                line(vec![pt(8.0 * sx, 3.5 * sy), pt(8.0 * sx, 8.0 * sy), pt(3.5 * sx, 8.0 * sy)]);
+                line(vec![
+                    pt(8.0 * sx, 3.5 * sy),
+                    pt(8.0 * sx, 8.0 * sy),
+                    pt(3.5 * sx, 8.0 * sy),
+                ]);
             }
             line(vec![pt(-4.0, -4.0), pt(4.0, -4.0)]);
             line(vec![pt(0.0, -4.0), pt(0.0, 4.5)]);
@@ -305,13 +395,21 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Copy => {
             // Two overlapping sheets.
-            p.rect_stroke(Rect::from_min_size(pt(-7.0, -7.0), vec2(10.0, 11.0)), 2.0, s);
+            p.rect_stroke(
+                Rect::from_min_size(pt(-7.0, -7.0), vec2(10.0, 11.0)),
+                2.0,
+                s,
+            );
             p.rect_filled(
                 Rect::from_min_size(pt(-3.0, -3.0), vec2(10.0, 11.0)),
                 2.0,
                 p.ctx().style().visuals.window_fill,
             );
-            p.rect_stroke(Rect::from_min_size(pt(-3.0, -3.0), vec2(10.0, 11.0)), 2.0, s);
+            p.rect_stroke(
+                Rect::from_min_size(pt(-3.0, -3.0), vec2(10.0, 11.0)),
+                2.0,
+                s,
+            );
         }
     }
 }
@@ -442,7 +540,9 @@ impl Editor {
         self.palette_open = false;
         self.custom_open = false;
         let c = self.color;
-        let preset = PRESET_COLORS.iter().any(|&(_, [r, g, b])| c == Color32::from_rgb(r, g, b));
+        let preset = PRESET_COLORS
+            .iter()
+            .any(|&(_, [r, g, b])| c == Color32::from_rgb(r, g, b));
         if !preset {
             self.recent_colors.retain(|&r| r != c);
             self.recent_colors.insert(0, c);

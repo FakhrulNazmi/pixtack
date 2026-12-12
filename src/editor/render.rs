@@ -93,11 +93,17 @@ impl Editor {
                     b,
                     kind,
                     strength,
-                } => Some(Job::Effect(self.px_rect(Rect::from_two_pos(*a, *b)), *kind, *strength)),
+                } => Some(Job::Effect(
+                    self.px_rect(Rect::from_two_pos(*a, *b)),
+                    *kind,
+                    *strength,
+                )),
                 Mark::Erase { points, width } => {
                     Some(Job::Brush(points.iter().map(to_px).collect(), width * s))
                 }
-                Mark::EraseArea { a, b } => Some(Job::Area(self.px_rect(Rect::from_two_pos(*a, *b)))),
+                Mark::EraseArea { a, b } => {
+                    Some(Job::Area(self.px_rect(Rect::from_two_pos(*a, *b))))
+                }
                 _ => None,
             })
             .collect();
@@ -160,9 +166,11 @@ impl Editor {
                 );
                 self.texture = Some(ctx.load_texture("screenshot", img, tex_options()));
             }
-            (Some(t), Some((x0, y0, x1, y1))) if x1 > x0 && y1 > y0 => {
-                t.set_partial([x0 as usize, y0 as usize], region(shot, x0, y0, x1, y1), tex_options())
-            }
+            (Some(t), Some((x0, y0, x1, y1))) if x1 > x0 && y1 > y0 => t.set_partial(
+                [x0 as usize, y0 as usize],
+                region(shot, x0, y0, x1, y1),
+                tex_options(),
+            ),
             _ => {}
         }
         self.effects_dirty = false;
@@ -174,7 +182,10 @@ impl Editor {
         let (s, o) = (self.scale, self.origin);
         let (x0, y0, x1, y1) = self.px_rect(sel);
         let (w, h) = ((x1 - x0).max(1), (y1 - y0).max(1));
-        let (x0, y0) = (x0.min(self.shot().width - w), y0.min(self.shot().height - h));
+        let (x0, y0) = (
+            x0.min(self.shot().width - w),
+            y0.min(self.shot().height - h),
+        );
 
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         let row = (w * 4) as usize;
@@ -200,10 +211,21 @@ impl Editor {
 
         let to_px = |p: Pos2| [(p.x - o.x) * s - x0 as f32, (p.y - o.y) * s - y0 as f32];
         // What the eraser brings back: the screenshot with mosaic/blur, no marks.
-        let base = self.marks.iter().any(|m| is_erase(Some(m))).then(|| out.clone());
+        let base = self
+            .marks
+            .iter()
+            .any(|m| is_erase(Some(m)))
+            .then(|| out.clone());
         for mark in &self.marks {
             match mark {
-                Mark::Rect { a, b, color, filled: true, ellipse, .. } => {
+                Mark::Rect {
+                    a,
+                    b,
+                    color,
+                    filled: true,
+                    ellipse,
+                    ..
+                } => {
                     let r = Rect::from_two_pos(*a, *b);
                     let ([x0, y0], [x1, y1]) = (to_px(r.min), to_px(r.max));
                     let c = color.to_srgba_unmultiplied();
@@ -214,14 +236,27 @@ impl Editor {
                         raster::fill_rect(&mut out, px(x0), px(y0), px(x1), px(y1), c);
                     }
                 }
-                Mark::Rect { a, b, color, width, ellipse, .. } => {
+                Mark::Rect {
+                    a,
+                    b,
+                    color,
+                    width,
+                    ellipse,
+                    ..
+                } => {
                     let r = Rect::from_two_pos(*a, *b);
                     let pts: Vec<[f32; 2]> = if *ellipse {
                         ellipse_points(r).into_iter().map(to_px).collect()
                     } else {
-                        [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()]
-                            .map(to_px)
-                            .to_vec()
+                        [
+                            r.left_top(),
+                            r.right_top(),
+                            r.right_bottom(),
+                            r.left_bottom(),
+                            r.left_top(),
+                        ]
+                        .map(to_px)
+                        .to_vec()
                     };
                     raster::stroke_polyline(
                         &mut out,
@@ -282,7 +317,13 @@ impl Editor {
                                 let o = outline_width(*size) * s;
                                 for (dx, dy) in OUTLINE_DIRS {
                                     raster::draw_text(
-                                        &mut out, font, text, x + dx * o, y + dy * o, px, back,
+                                        &mut out,
+                                        font,
+                                        text,
+                                        x + dx * o,
+                                        y + dy * o,
+                                        px,
+                                        back,
                                     );
                                 }
                             }
@@ -311,10 +352,22 @@ impl Editor {
                         );
                     }
                 }
-                Mark::Step { pos, n, color, size } => {
+                Mark::Step {
+                    pos,
+                    n,
+                    color,
+                    size,
+                } => {
                     let [x, y] = to_px(*pos);
                     let r = size * s;
-                    raster::fill_ellipse(&mut out, x - r, y - r, x + r, y + r, color.to_srgba_unmultiplied());
+                    raster::fill_ellipse(
+                        &mut out,
+                        x - r,
+                        y - r,
+                        x + r,
+                        y + r,
+                        color.to_srgba_unmultiplied(),
+                    );
                     let ring = Rect::from_center_size(*pos, Vec2::splat(size * 2.0));
                     let pts: Vec<[f32; 2]> = ellipse_points(ring).into_iter().map(to_px).collect();
                     raster::stroke_polyline(&mut out, &pts, step_ring(*size) * s, [255; 4]);

@@ -27,7 +27,10 @@ impl Editor {
             _ => (self.width, format!("{:.1}", self.width)),
         };
         let c = hover + vec2(diameter / 2.0 + 22.0, -diameter / 2.0 - 14.0);
-        let dot = if matches!(self.tool, Tool::Mosaic | Tool::Blur | Tool::Text | Tool::Eraser) {
+        let dot = if matches!(
+            self.tool,
+            Tool::Mosaic | Tool::Blur | Tool::Text | Tool::Eraser
+        ) {
             Color32::from_gray(230)
         } else {
             self.color
@@ -54,7 +57,9 @@ impl Editor {
     /// The OCR message, centred on the selection.
     pub(super) fn draw_notice(&self, ctx: &egui::Context) {
         let Some((msg, _)) = &self.notice else { return };
-        let at = self.selection.map_or(ctx.screen_rect().center(), |r| r.center());
+        let at = self
+            .selection
+            .map_or(ctx.screen_rect().center(), |r| r.center());
         egui::Area::new(egui::Id::new("pixtack-notice"))
             .order(egui::Order::Tooltip)
             .pivot(Align2::CENTER_CENTER)
@@ -336,7 +341,9 @@ impl Editor {
                 }
                 let picks = self.picks();
                 let picked = self.single_pick();
-                if let (false, true, false) = (picks.is_empty(), keys.arrows != Vec2::ZERO, keys.resize) {
+                if let (false, true, false) =
+                    (picks.is_empty(), keys.arrows != Vec2::ZERO, keys.resize)
+                {
                     // Picked marks: arrow keys nudge them instead of the region.
                     let px = if keys.big { 10.0 } else { 1.0 };
                     self.snapshot();
@@ -355,7 +362,8 @@ impl Editor {
                     let d = keys.arrows * (px / self.scale);
                     let max = (r.max + d).max(r.min + vec2(1.0, 1.0) / self.scale);
                     self.snapshot();
-                    if let Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } = &mut self.marks[i] {
+                    if let Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } = &mut self.marks[i]
+                    {
                         (*a, *b) = (r.min, max);
                     }
                     if matches!(self.marks[i], Mark::Effect { .. }) {
@@ -455,7 +463,9 @@ impl Editor {
                     ctx.set_cursor_icon(CursorIcon::Crosshair);
                     if self.selection.is_none() {
                         hover_window = hover.map(|h| {
-                            self.window_at(h).or_else(|| self.monitor_at(h)).unwrap_or(full)
+                            self.window_at(h)
+                                .or_else(|| self.monitor_at(h))
+                                .unwrap_or(full)
                         });
                     }
                     if resp.clicked() {
@@ -570,7 +580,11 @@ impl Editor {
                 // The eraser's brush, so you see what it will wipe.
                 if let Some(Mark::EraseArea { a, b }) = &self.current {
                     let r = Rect::from_two_pos(*a, *b);
-                    clipped.rect_stroke(r, 0.0, Stroke::new(3.0_f32, Color32::from_black_alpha(140)));
+                    clipped.rect_stroke(
+                        r,
+                        0.0,
+                        Stroke::new(3.0_f32, Color32::from_black_alpha(140)),
+                    );
                     clipped.rect_stroke(r, 0.0, Stroke::new(1.2_f32, Color32::WHITE));
                 }
                 if let (true, Tool::Eraser, false, Some(h)) =
@@ -578,7 +592,11 @@ impl Editor {
                 {
                     if sel.contains(h) && grip_at(sel, h).is_none() {
                         let r = self.width * ERASER_SCALE / 2.0;
-                        painter.circle_stroke(h, r, Stroke::new(3.0_f32, Color32::from_black_alpha(140)));
+                        painter.circle_stroke(
+                            h,
+                            r,
+                            Stroke::new(3.0_f32, Color32::from_black_alpha(140)),
+                        );
                         painter.circle_stroke(h, r, Stroke::new(1.2_f32, Color32::WHITE));
                     }
                 }
@@ -599,8 +617,11 @@ impl Editor {
                             .filter(|h| sel.contains(*h))
                             .and_then(|h| self.hit_mark(ctx, h)),
                     };
-                    let mut outlined: Vec<(Option<usize>, Color32)> =
-                        self.picks().into_iter().map(|i| (Some(i), ACCENT)).collect();
+                    let mut outlined: Vec<(Option<usize>, Color32)> = self
+                        .picks()
+                        .into_iter()
+                        .map(|i| (Some(i), ACCENT))
+                        .collect();
                     outlined.push((dragged, ACCENT));
                     outlined.push((hovered, Color32::from_white_alpha(200)));
                     for (i, color) in outlined {
@@ -674,7 +695,12 @@ impl Editor {
                         (picked_line, self.tool != Tool::Eraser)
                     {
                         for end in [*a, *b] {
-                            painter.circle(end, GRIP + 1.0, ACCENT, Stroke::new(1.0_f32, Color32::WHITE));
+                            painter.circle(
+                                end,
+                                GRIP + 1.0,
+                                ACCENT,
+                                Stroke::new(1.0_f32, Color32::WHITE),
+                            );
                         }
                     }
                 }
@@ -752,7 +778,10 @@ impl Editor {
             } else {
                 // Below the screen (e.g. a tall image): keep it at the screen's bottom.
                 let y = sel.max.y.min(screen.max.y - 2.0) - 6.0;
-                (Align2::RIGHT_BOTTOM, pos2(sel.max.x.min(screen.max.x - 6.0), y))
+                (
+                    Align2::RIGHT_BOTTOM,
+                    pos2(sel.max.x.min(screen.max.x - 6.0), y),
+                )
             };
 
             let mut eraser_btn: Option<Rect> = None;
@@ -865,7 +894,8 @@ impl Editor {
                                 if icon_toggle(ui, Icon::EraseBrush, brush_tip, !area).clicked() {
                                     self.eraser_area = false;
                                 }
-                                let area_tip = "Area: drag a rectangle, everything inside is erased";
+                                let area_tip =
+                                    "Area: drag a rectangle, everything inside is erased";
                                 if icon_toggle(ui, Icon::EraseArea, area_tip, area).clicked() {
                                     self.eraser_area = true;
                                 }
@@ -875,8 +905,10 @@ impl Editor {
             }
 
             // ---- shapes: under the Shape button, with that tool or a shape picked ----
-            let picked_shape =
-                self.picks().into_iter().any(|i| matches!(self.marks[i], Mark::Rect { .. }));
+            let picked_shape = self
+                .picks()
+                .into_iter()
+                .any(|i| matches!(self.marks[i], Mark::Rect { .. }));
             if let (true, Some(btn)) = (self.tool == Tool::Rect || picked_shape, shape_btn) {
                 let bar = bar.response.rect;
                 let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
@@ -893,10 +925,14 @@ impl Editor {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 let e = self.ellipse;
-                                if icon_toggle(ui, Icon::Rect, "Rectangle (Shift: square)", !e).clicked() {
+                                if icon_toggle(ui, Icon::Rect, "Rectangle (Shift: square)", !e)
+                                    .clicked()
+                                {
                                     self.set_shape(false);
                                 }
-                                if icon_toggle(ui, Icon::Ellipse, "Ellipse (Shift: circle)", e).clicked() {
+                                if icon_toggle(ui, Icon::Ellipse, "Ellipse (Shift: circle)", e)
+                                    .clicked()
+                                {
                                     self.set_shape(true);
                                 }
                                 ui.separator();
@@ -913,8 +949,10 @@ impl Editor {
             }
 
             // ---- text styles: under the Text button, with the Text tool or a text picked ----
-            let picked_text =
-                self.picks().into_iter().any(|i| matches!(self.marks[i], Mark::Text { .. }));
+            let picked_text = self
+                .picks()
+                .into_iter()
+                .any(|i| matches!(self.marks[i], Mark::Text { .. }));
             if let (true, Some(btn)) = (self.tool == Tool::Text || picked_text, text_btn) {
                 let bar = bar.response.rect;
                 let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
@@ -935,7 +973,9 @@ impl Editor {
                                     (TextStyle::Outline, Icon::TextOutline, "Outlined text"),
                                     (TextStyle::Box, Icon::TextBox, "Text on a box"),
                                 ] {
-                                    if icon_toggle(ui, icon, tip, self.text_style == style).clicked() {
+                                    if icon_toggle(ui, icon, tip, self.text_style == style)
+                                        .clicked()
+                                    {
                                         self.set_text_style(style);
                                     }
                                 }
@@ -957,7 +997,11 @@ impl Editor {
             let col_w = ICON_BTN + 12.0;
             let icons = if crate::ocr::AVAILABLE { 8.0 } else { 7.0 };
             let col_h = icons * (ICON_BTN + 4.0) + 2.0 * 9.0 + 12.0;
-            let top = sel.min.y.min(screen.max.y - col_h - 6.0).max(screen.min.y + 6.0);
+            let top = sel
+                .min
+                .y
+                .min(screen.max.y - col_h - 6.0)
+                .max(screen.min.y + 6.0);
             let (pivot, at) = if sel.max.x + 6.0 + col_w < screen.max.x {
                 (Align2::LEFT_TOP, pos2(sel.max.x + 6.0, top))
             } else {
@@ -996,8 +1040,7 @@ impl Editor {
                                 action = Some(Action::Save);
                             }
                             if crate::ocr::AVAILABLE
-                                && icon_button(ui, Icon::Ocr, "Copy text (OCR) (Ctrl+T)")
-                                    .clicked()
+                                && icon_button(ui, Icon::Ocr, "Copy text (OCR) (Ctrl+T)").clicked()
                             {
                                 action = Some(Action::Ocr);
                             }
@@ -1005,12 +1048,8 @@ impl Editor {
                             if icon_button(ui, Icon::Cancel, "Cancel (Esc)").clicked() {
                                 cancel = true;
                             }
-                            if icon_button(
-                                ui,
-                                Icon::Copy,
-                                "Copy (Enter / Ctrl+C / double-click)",
-                            )
-                            .clicked()
+                            if icon_button(ui, Icon::Copy, "Copy (Enter / Ctrl+C / double-click)")
+                                .clicked()
                             {
                                 action = Some(Action::Copy);
                             }

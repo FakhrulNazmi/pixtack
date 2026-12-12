@@ -17,8 +17,12 @@ fn main() {
             .set("FileDescription", "Pixtack")
             .set("ProductName", "Pixtack")
             .set("OriginalFilename", "pixtack.exe")
-            .set("LegalCopyright", "Copyright (C) 2026 the Pixtack contributors. GPL-3.0-or-later")
+            .set(
+                "LegalCopyright",
+                "Copyright (C) 2026 the Pixtack contributors. GPL-3.0-or-later",
+            )
             .set("Comments", "Screenshot, annotate and pin tool");
-        res.compile().expect("embedding the icon failed (is the Windows SDK installed?)");
+        res.compile()
+            .expect("embedding the icon failed (is the Windows SDK installed?)");
     }
 }

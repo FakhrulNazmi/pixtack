@@ -87,7 +87,10 @@ pub(super) fn constrain(a: Pos2, b: Pos2, square: bool, sel: Rect) -> Pos2 {
     };
     // Shrink (keeping the shape) until the end is inside the selection.
     let mut t: f32 = 1.0;
-    for (v, lo, hi, a) in [(v.x, sel.min.x, sel.max.x, a.x), (v.y, sel.min.y, sel.max.y, a.y)] {
+    for (v, lo, hi, a) in [
+        (v.x, sel.min.x, sel.max.x, a.x),
+        (v.y, sel.min.y, sel.max.y, a.y),
+    ] {
         if v > 0.0 {
             t = t.min((hi - a) / v);
         } else if v < 0.0 {
@@ -145,15 +148,9 @@ pub(super) enum Mark {
     },
     /// An eraser stroke: wipes out the marks drawn before it, showing the
     /// screenshot underneath (mosaic/blur included, so those stay).
-    Erase {
-        points: Vec<Pos2>,
-        width: f32,
-    },
+    Erase { points: Vec<Pos2>, width: f32 },
     /// The eraser in Area mode: wipes everything earlier inside the rectangle.
-    EraseArea {
-        a: Pos2,
-        b: Pos2,
-    },
+    EraseArea { a: Pos2, b: Pos2 },
     /// A numbered step: a filled circle of radius `size` with `n` in it.
     Step {
         pos: Pos2,
@@ -267,7 +264,12 @@ pub(super) fn grip_at(sel: Rect, p: Pos2) -> Option<Edges> {
 
 /// The 4 corners of a text's area (text resizes from its corners only).
 pub(super) fn text_corners(r: Rect) -> [Pos2; 4] {
-    [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]
+    [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+    ]
 }
 
 /// Diagonal resize cursor for the corner of `r` opposite `anchor`.
@@ -366,13 +368,19 @@ pub(super) fn translate_mark(m: &mut Mark, d: Vec2) {
 }
 
 pub(super) fn text_rect(ctx: &egui::Context, pos: Pos2, text: &str, size: f32) -> Rect {
-    let galley =
-        ctx.fonts(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(size), Color32::WHITE));
+    let galley = ctx
+        .fonts(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(size), Color32::WHITE));
     Rect::from_min_size(pos, galley.size())
 }
 
 /// The text's area including its outline or box.
-pub(super) fn text_bounds(ctx: &egui::Context, pos: Pos2, text: &str, size: f32, style: TextStyle) -> Rect {
+pub(super) fn text_bounds(
+    ctx: &egui::Context,
+    pos: Pos2,
+    text: &str,
+    size: f32,
+    style: TextStyle,
+) -> Rect {
     let r = text_rect(ctx, pos, text, size);
     match style {
         TextStyle::Plain => r,
@@ -406,7 +414,13 @@ pub(super) fn dist_to_polyline(p: Pos2, pts: &[Pos2]) -> f32 {
 pub(super) fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
     const SLACK: f32 = 5.0;
     match m {
-        Mark::Rect { a, b, filled: true, ellipse, .. } => {
+        Mark::Rect {
+            a,
+            b,
+            filled: true,
+            ellipse,
+            ..
+        } => {
             // Solid: anywhere inside counts.
             let r = Rect::from_two_pos(*a, *b).expand(SLACK);
             if *ellipse {
@@ -416,7 +430,13 @@ pub(super) fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
                 r.contains(p)
             }
         }
-        Mark::Rect { a, b, width, ellipse: true, .. } => {
+        Mark::Rect {
+            a,
+            b,
+            width,
+            ellipse: true,
+            ..
+        } => {
             // Only the outline counts, like a rectangle's border.
             dist_to_polyline(p, &ellipse_points(Rect::from_two_pos(*a, *b))) <= width / 2.0 + SLACK
         }
@@ -426,13 +446,19 @@ pub(super) fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
             let tol = width / 2.0 + SLACK;
             r.expand(tol).contains(p) && !r.shrink(tol).contains(p)
         }
-        Mark::Line { a, b, mid, width, .. } => {
-            dist_to_polyline(p, &curve_points(*a, *b, *mid)) <= width / 2.0 + SLACK
-        }
+        Mark::Line {
+            a, b, mid, width, ..
+        } => dist_to_polyline(p, &curve_points(*a, *b, *mid)) <= width / 2.0 + SLACK,
         Mark::Pen { points, width, .. } => dist_to_polyline(p, points) <= width / 2.0 + SLACK,
-        Mark::Text { pos, text, size, style, .. } => {
-            text_bounds(ctx, *pos, text, *size, *style).expand(3.0).contains(p)
-        }
+        Mark::Text {
+            pos,
+            text,
+            size,
+            style,
+            ..
+        } => text_bounds(ctx, *pos, text, *size, *style)
+            .expand(3.0)
+            .contains(p),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
         Mark::Step { pos, size, .. } => pos.distance(p) <= size + SLACK,
         Mark::Erase { .. } | Mark::EraseArea { .. } => false, // invisible: can't be grabbed
@@ -443,11 +469,20 @@ pub(super) fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
 /// shape of a round brush following `points` (radius `r`).
 pub(super) fn erase_mesh(points: &[Pos2], r: f32, (tex, full): Underlay) -> egui::Mesh {
     let mut mesh = egui::Mesh::with_texture(tex);
-    let uv = |p: Pos2| pos2((p.x - full.min.x) / full.width(), (p.y - full.min.y) / full.height());
+    let uv = |p: Pos2| {
+        pos2(
+            (p.x - full.min.x) / full.width(),
+            (p.y - full.min.y) / full.height(),
+        )
+    };
     let mut fan = |pts: &[Pos2]| {
         let base = mesh.vertices.len() as u32;
         for &p in pts {
-            mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: Color32::WHITE });
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: p,
+                uv: uv(p),
+                color: Color32::WHITE,
+            });
         }
         for i in 1..pts.len() as u32 - 1 {
             mesh.add_triangle(base, base + i, base + i + 1);
@@ -482,9 +517,17 @@ pub(super) fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
     };
     match m {
         Mark::Rect { a, b, width, .. } => Rect::from_two_pos(*a, *b).expand(width / 2.0),
-        Mark::Line { a, b, mid, width, .. } => around(&curve_points(*a, *b, *mid), *width),
+        Mark::Line {
+            a, b, mid, width, ..
+        } => around(&curve_points(*a, *b, *mid), *width),
         Mark::Pen { points, width, .. } => around(points, *width),
-        Mark::Text { pos, text, size, style, .. } => text_bounds(ctx, *pos, text, *size, *style),
+        Mark::Text {
+            pos,
+            text,
+            size,
+            style,
+            ..
+        } => text_bounds(ctx, *pos, text, *size, *style),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b),
         Mark::Erase { points, width } => around(points, *width),
         Mark::EraseArea { a, b } => Rect::from_two_pos(*a, *b),
@@ -509,10 +552,26 @@ pub(super) type Underlay = (egui::TextureId, Rect);
 
 pub(super) fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
     match mark {
-        Mark::Step { pos, n, color, size } => {
-            p.circle(*pos, *size, *color, Stroke::new(step_ring(*size), Color32::WHITE));
+        Mark::Step {
+            pos,
+            n,
+            color,
+            size,
+        } => {
+            p.circle(
+                *pos,
+                *size,
+                *color,
+                Stroke::new(step_ring(*size), Color32::WHITE),
+            );
             let font = FontId::proportional(step_font(*size));
-            p.text(*pos, Align2::CENTER_CENTER, n.to_string(), font, contrast(*color));
+            p.text(
+                *pos,
+                Align2::CENTER_CENTER,
+                n.to_string(),
+                font,
+                contrast(*color),
+            );
         }
         Mark::Erase { points, width } => {
             p.add(erase_mesh(points, width / 2.0, under));
@@ -521,22 +580,51 @@ pub(super) fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
             let (tex, full) = under;
             let r = Rect::from_two_pos(*a, *b);
             let uv = |q: Pos2| {
-                pos2((q.x - full.min.x) / full.width(), (q.y - full.min.y) / full.height())
+                pos2(
+                    (q.x - full.min.x) / full.width(),
+                    (q.y - full.min.y) / full.height(),
+                )
             };
-            p.image(tex, r, Rect::from_min_max(uv(r.min), uv(r.max)), Color32::WHITE);
+            p.image(
+                tex,
+                r,
+                Rect::from_min_max(uv(r.min), uv(r.max)),
+                Color32::WHITE,
+            );
         }
-        Mark::Rect { a, b, color, filled: true, ellipse, .. } => {
+        Mark::Rect {
+            a,
+            b,
+            color,
+            filled: true,
+            ellipse,
+            ..
+        } => {
             let r = Rect::from_two_pos(*a, *b);
             if *ellipse {
-                p.add(egui::Shape::convex_polygon(ellipse_points(r), *color, Stroke::NONE));
+                p.add(egui::Shape::convex_polygon(
+                    ellipse_points(r),
+                    *color,
+                    Stroke::NONE,
+                ));
             } else {
                 p.rect_filled(r, 0.0, *color);
             }
         }
-        Mark::Rect { a, b, color, width, ellipse, .. } => {
+        Mark::Rect {
+            a,
+            b,
+            color,
+            width,
+            ellipse,
+            ..
+        } => {
             let r = Rect::from_two_pos(*a, *b);
             if *ellipse {
-                p.add(egui::Shape::line(ellipse_points(r), Stroke::new(*width, *color)));
+                p.add(egui::Shape::line(
+                    ellipse_points(r),
+                    Stroke::new(*width, *color),
+                ));
             } else {
                 p.rect_stroke(r, 0.0, Stroke::new(*width, *color));
             }
@@ -581,7 +669,13 @@ pub(super) fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
                 TextStyle::Outline => {
                     let o = outline_width(*size);
                     for (dx, dy) in OUTLINE_DIRS {
-                        p.text(*pos + vec2(dx, dy) * o, Align2::LEFT_TOP, text, font.clone(), back);
+                        p.text(
+                            *pos + vec2(dx, dy) * o,
+                            Align2::LEFT_TOP,
+                            text,
+                            font.clone(),
+                            back,
+                        );
                     }
                 }
                 TextStyle::Box => {

@@ -7,12 +7,23 @@ fn ctx() -> egui::Context {
 }
 
 fn editor() -> Editor {
-    let shot = Shot { width: 200, height: 100, rgba: vec![255; 200 * 100 * 4] };
+    let shot = Shot {
+        width: 200,
+        height: 100,
+        rgba: vec![255; 200 * 100 * 4],
+    };
     Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)))
 }
 
 fn line(a: Pos2, b: Pos2) -> Mark {
-    Mark::Line { a, b, mid: a.lerp(b, 0.5), arrow: true, color: Color32::RED, width: 3.0 }
+    Mark::Line {
+        a,
+        b,
+        mid: a.lerp(b, 0.5),
+        arrow: true,
+        color: Color32::RED,
+        width: 3.0,
+    }
 }
 
 #[test]
@@ -24,8 +35,12 @@ fn hits_strokes_with_some_slack() {
     assert!(!mark_hit(&ctx, &l, pos2(60.0, 30.0)));
     // A bent line is hit along its curve, not along the straight chord.
     let bent = Mark::Line {
-        a: pos2(0.0, 0.0), b: pos2(100.0, 0.0), mid: pos2(50.0, 40.0),
-        arrow: false, color: Color32::RED, width: 3.0,
+        a: pos2(0.0, 0.0),
+        b: pos2(100.0, 0.0),
+        mid: pos2(50.0, 40.0),
+        arrow: false,
+        color: Color32::RED,
+        width: 3.0,
     };
     assert!(mark_hit(&ctx, &bent, pos2(50.0, 40.0)));
     assert!(!mark_hit(&ctx, &bent, pos2(50.0, 0.0)));
@@ -50,7 +65,13 @@ fn rectangles_are_hit_on_the_border_only() {
 #[test]
 fn text_is_hit_inside_its_box() {
     let ctx = ctx();
-    let t = Mark::Text { pos: pos2(10.0, 10.0), text: "Hello".into(), color: Color32::RED, size: 20.0, style: TextStyle::Plain };
+    let t = Mark::Text {
+        pos: pos2(10.0, 10.0),
+        text: "Hello".into(),
+        color: Color32::RED,
+        size: 20.0,
+        style: TextStyle::Plain,
+    };
     assert!(mark_hit(&ctx, &t, pos2(20.0, 20.0)));
     assert!(!mark_hit(&ctx, &t, pos2(200.0, 20.0)));
     let r = mark_bounds(&ctx, &t);
@@ -72,9 +93,16 @@ fn topmost_mark_wins() {
 fn eraser_wipes_only_earlier_marks_and_undo_brings_them_back() {
     let mut ed = editor();
     ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
-    let pen = |a: Pos2, b: Pos2, color: Color32| Mark::Pen { points: vec![a, b], color, width: 6.0 };
+    let pen = |a: Pos2, b: Pos2, color: Color32| Mark::Pen {
+        points: vec![a, b],
+        color,
+        width: 6.0,
+    };
     ed.push_mark(pen(pos2(10.0, 50.0), pos2(190.0, 50.0), Color32::RED));
-    ed.push_mark(Mark::Erase { points: vec![pos2(100.0, 10.0), pos2(100.0, 90.0)], width: 20.0 });
+    ed.push_mark(Mark::Erase {
+        points: vec![pos2(100.0, 10.0), pos2(100.0, 90.0)],
+        width: 20.0,
+    });
     // Drawn after the eraser stroke, so it stays.
     ed.push_mark(pen(pos2(90.0, 30.0), pos2(110.0, 30.0), Color32::BLUE));
 
@@ -83,7 +111,11 @@ fn eraser_wipes_only_earlier_marks_and_undo_brings_them_back() {
         [out.rgba[i], out.rgba[i + 1], out.rgba[i + 2]]
     };
     let out = ed.render();
-    assert_eq!(px(&out, 100, 50), [255, 255, 255], "erased back to the screenshot");
+    assert_eq!(
+        px(&out, 100, 50),
+        [255, 255, 255],
+        "erased back to the screenshot"
+    );
     assert_eq!(px(&out, 40, 50), [255, 0, 0], "the rest of the line stays");
     assert_eq!(px(&out, 100, 30), [0, 0, 255], "later marks aren't erased");
 
@@ -101,7 +133,11 @@ fn checker_editor() -> Editor {
             rgba.extend_from_slice(&[v, v, v, 255]);
         }
     }
-    let shot = Shot { width: 200, height: 100, rgba };
+    let shot = Shot {
+        width: 200,
+        height: 100,
+        rgba,
+    };
     let mut ed = Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)));
     ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
     ed
@@ -129,7 +165,12 @@ fn partial_rebuild_matches_full_rebuild() {
         assert!(ed.shot().rgba == partial, "{what}: partial rebuild differs");
         (ed.effected, ed.effects_px) = (effected, px);
     };
-    let effect = |kind, a: Pos2, b: Pos2| Mark::Effect { a, b, kind, strength: 6.0 };
+    let effect = |kind, a: Pos2, b: Pos2| Mark::Effect {
+        a,
+        b,
+        kind,
+        strength: 6.0,
+    };
     ed.push_mark(effect(Effect::Mosaic, pos2(10.0, 10.0), pos2(90.0, 60.0)));
     check(&mut ed, "mosaic");
     ed.push_mark(effect(Effect::Blur, pos2(60.0, 30.0), pos2(150.0, 90.0)));
@@ -138,16 +179,25 @@ fn partial_rebuild_matches_full_rebuild() {
         (*a, *b) = (pos2(120.0, 5.0), pos2(195.0, 50.0)); // moved
     }
     check(&mut ed, "moved mosaic");
-    ed.push_mark(Mark::Erase { points: vec![pos2(100.0, 0.0), pos2(130.0, 99.0)], width: 12.0 });
+    ed.push_mark(Mark::Erase {
+        points: vec![pos2(100.0, 0.0), pos2(130.0, 99.0)],
+        width: 12.0,
+    });
     check(&mut ed, "eraser stroke");
-    ed.push_mark(Mark::EraseArea { a: pos2(0.0, 0.0), b: pos2(70.0, 40.0) });
+    ed.push_mark(Mark::EraseArea {
+        a: pos2(0.0, 0.0),
+        b: pos2(70.0, 40.0),
+    });
     check(&mut ed, "eraser area");
     for n in 0..4 {
         ed.undo();
         check(&mut ed, &format!("undo {n}"));
     }
     assert!(ed.marks.is_empty());
-    assert!(ed.effected.is_none(), "the copy is freed with the last effect");
+    assert!(
+        ed.effected.is_none(),
+        "the copy is freed with the last effect"
+    );
     assert!(ed.shot().rgba == ed.original.rgba);
 }
 
@@ -155,11 +205,22 @@ fn partial_rebuild_matches_full_rebuild() {
 fn erasing_mosaic_restores_only_that_part() {
     let ctx = ctx();
     let mut ed = checker_editor();
-    let mosaic = |a: Pos2, b: Pos2| Mark::Effect { a, b, kind: Effect::Mosaic, strength: 10.0 };
+    let mosaic = |a: Pos2, b: Pos2| Mark::Effect {
+        a,
+        b,
+        kind: Effect::Mosaic,
+        strength: 10.0,
+    };
     ed.push_mark(mosaic(pos2(0.0, 0.0), pos2(200.0, 100.0)));
     // Area-erase the left part, brush-erase a stripe on the right.
-    ed.push_mark(Mark::EraseArea { a: pos2(0.0, 0.0), b: pos2(60.0, 100.0) });
-    ed.push_mark(Mark::Erase { points: vec![pos2(150.0, 0.0), pos2(150.0, 100.0)], width: 10.0 });
+    ed.push_mark(Mark::EraseArea {
+        a: pos2(0.0, 0.0),
+        b: pos2(60.0, 100.0),
+    });
+    ed.push_mark(Mark::Erase {
+        points: vec![pos2(150.0, 0.0), pos2(150.0, 100.0)],
+        width: 10.0,
+    });
     // A mosaic drawn after the eraser isn't erased.
     ed.push_mark(mosaic(pos2(20.0, 40.0), pos2(50.0, 70.0)));
     ed.rebuild_effects(&ctx);
@@ -169,7 +230,10 @@ fn erasing_mosaic_restores_only_that_part() {
         (y0..y1).all(|y| (x0..x1).all(|x| pixel(shot, x, y) == pixel(orig, x, y)))
     };
     assert!(same(0, 60, 0, 35), "area-erased part is the original again");
-    assert!(same(146, 154, 0, 100), "brushed stripe is the original again");
+    assert!(
+        same(146, 154, 0, 100),
+        "brushed stripe is the original again"
+    );
     assert!(!same(80, 140, 0, 100), "the rest is still mosaic");
     assert!(!same(20, 50, 40, 70), "the later mosaic stays");
 
@@ -192,7 +256,10 @@ fn area_eraser_wipes_marks_inside_the_rectangle() {
         color: Color32::RED,
         width: 6.0,
     });
-    ed.push_mark(Mark::EraseArea { a: pos2(80.0, 20.0), b: pos2(120.0, 80.0) });
+    ed.push_mark(Mark::EraseArea {
+        a: pos2(80.0, 20.0),
+        b: pos2(120.0, 80.0),
+    });
     let out = ed.render();
     assert_eq!(pixel(&out, 100, 50), [255, 255, 255, 255]);
     assert_eq!(pixel(&out, 40, 50), [255, 0, 0, 255]);
@@ -221,7 +288,11 @@ fn mouse_drag(ed: &mut Editor, ctx: &egui::Context, from: Pos2, to: Pos2) {
     drive(ed, ctx, vec![Event::PointerMoved(from)]);
     drive(ed, ctx, vec![button(from, true)]);
     for k in 1..=10 {
-        drive(ed, ctx, vec![Event::PointerMoved(from.lerp(to, k as f32 / 10.0))]);
+        drive(
+            ed,
+            ctx,
+            vec![Event::PointerMoved(from.lerp(to, k as f32 / 10.0))],
+        );
     }
     drive(ed, ctx, vec![button(to, false)]);
     drive(ed, ctx, vec![]);
@@ -251,16 +322,35 @@ fn monitors_are_joined_like_the_desktop_with_dark_gaps() {
     let blue = [0, 0, 255, 255].repeat(2 * 2);
     // A: 4x2 at (0, 0); B: 2x2 at (4, -1), sticking out above A.
     let parts = [
-        Part { rgba: &red, width: 4, height: 2, units: [0, 0, 4, 2], to_points: 1.0 },
-        Part { rgba: &blue, width: 2, height: 2, units: [4, -1, 2, 2], to_points: 0.5 },
+        Part {
+            rgba: &red,
+            width: 4,
+            height: 2,
+            units: [0, 0, 4, 2],
+            to_points: 1.0,
+        },
+        Part {
+            rgba: &blue,
+            width: 2,
+            height: 2,
+            units: [4, -1, 2, 2],
+            to_points: 0.5,
+        },
     ];
     let (shot, screens, ratio) = join_monitors(&parts);
     assert_eq!((shot.width, shot.height, ratio), (6, 3, 1.0));
-    assert_eq!(pixel(&shot, 0, 1), [255, 0, 0, 255], "A starts one row down");
+    assert_eq!(
+        pixel(&shot, 0, 1),
+        [255, 0, 0, 255],
+        "A starts one row down"
+    );
     assert_eq!(pixel(&shot, 0, 0), GAP, "above A is no monitor");
     assert_eq!(pixel(&shot, 4, 0), [0, 0, 255, 255]);
     assert_eq!(pixel(&shot, 5, 2), GAP, "below B is no monitor");
-    assert_eq!(screens[1].px, Rect::from_min_size(pos2(4.0, 0.0), vec2(2.0, 2.0)));
+    assert_eq!(
+        screens[1].px,
+        Rect::from_min_size(pos2(4.0, 0.0), vec2(2.0, 2.0))
+    );
 }
 
 #[test]
@@ -270,7 +360,10 @@ fn hovering_the_desktop_highlights_that_monitor() {
     drive(&mut ed, &ctx, vec![]);
     // 200x100 capture shown 800 wide: 4 points per pixel; B is x 400..800.
     click_at(&mut ed, &ctx, pos2(600.0, 200.0));
-    assert_eq!(ed.selection, Some(Rect::from_min_max(pos2(400.0, 0.0), pos2(800.0, 400.0))));
+    assert_eq!(
+        ed.selection,
+        Some(Rect::from_min_max(pos2(400.0, 0.0), pos2(800.0, 400.0)))
+    );
 }
 
 #[test]
@@ -297,7 +390,9 @@ fn a_pin_opens_at_its_desktop_pixels() {
     ed.selection = Some(Rect::from_min_max(pos2(40.0, 20.0), pos2(200.0, 100.0)));
     ed.editing = true;
     ed.finish(&ctx, Some(Action::Pin));
-    let Some(Done::Pin(img, at)) = ed.outcome.lock().unwrap().take() else { panic!("no pin") };
+    let Some(Done::Pin(img, at)) = ed.outcome.lock().unwrap().take() else {
+        panic!("no pin")
+    };
     assert_eq!(at, (-1910, 5));
     assert_eq!((img.width, img.height), (40, 20));
 }
@@ -308,9 +403,15 @@ fn toolbars_stay_on_the_monitor_of_the_selection() {
     let mut ed = two_monitor_editor();
     drive(&mut ed, &ctx, vec![]);
     ed.selection = Some(Rect::from_min_max(pos2(500.0, 100.0), pos2(700.0, 300.0)));
-    assert_eq!(ed.bar_screen(&ctx), Rect::from_min_max(pos2(400.0, 0.0), pos2(800.0, 400.0)));
+    assert_eq!(
+        ed.bar_screen(&ctx),
+        Rect::from_min_max(pos2(400.0, 0.0), pos2(800.0, 400.0))
+    );
     ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(200.0, 300.0)));
-    assert_eq!(ed.bar_screen(&ctx), Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0)));
+    assert_eq!(
+        ed.bar_screen(&ctx),
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 400.0))
+    );
 }
 
 fn click_at(ed: &mut Editor, ctx: &egui::Context, p: Pos2) {
@@ -334,8 +435,16 @@ fn the_capture_time_mouse_is_used_until_the_real_pointer_arrives() {
     let mut ed = editor();
     ed.start_cursor = Some(pos2(50.0, 50.0));
     drive(&mut ed, &ctx, vec![]);
-    assert_eq!(ed.start_cursor, Some(pos2(50.0, 50.0)), "no mouse event yet");
-    drive(&mut ed, &ctx, vec![egui::Event::PointerMoved(pos2(60.0, 60.0))]);
+    assert_eq!(
+        ed.start_cursor,
+        Some(pos2(50.0, 50.0)),
+        "no mouse event yet"
+    );
+    drive(
+        &mut ed,
+        &ctx,
+        vec![egui::Event::PointerMoved(pos2(60.0, 60.0))],
+    );
     assert_eq!(ed.start_cursor, None, "egui knows the pointer now");
 }
 
@@ -346,7 +455,10 @@ fn the_screenshot_keeps_its_proportions_in_a_taller_window() {
     drive(&mut ed, &ctx, vec![]);
     assert_eq!(ed.scale, 0.25);
     // The bottom-right pixel maps to (800, 400), not to the window's bottom.
-    assert_eq!(ed.origin + vec2(200.0, 100.0) / ed.scale, pos2(800.0, 400.0));
+    assert_eq!(
+        ed.origin + vec2(200.0, 100.0) / ed.scale,
+        pos2(800.0, 400.0)
+    );
 }
 
 fn editing_editor(ctx: &egui::Context) -> Editor {
@@ -373,7 +485,10 @@ fn shift_makes_squares_and_45_degree_lines_inside_the_selection() {
     let h = constrain(a, pos2(60.0, 14.0), false, sel);
     assert!((h.y - 10.0).abs() < 0.01, "almost flat → flat: {h:?}");
     let d = constrain(a, pos2(50.0, 46.0), false, sel);
-    assert!(((d.x - a.x) - (d.y - a.y)).abs() < 0.01, "near diagonal → 45°: {d:?}");
+    assert!(
+        ((d.x - a.x) - (d.y - a.y)).abs() < 0.01,
+        "near diagonal → 45°: {d:?}"
+    );
 }
 
 #[test]
@@ -387,7 +502,15 @@ fn shift_drag_draws_a_circle() {
     ed.drag = Drag::Draw;
     ed.shift_down = true;
     ed.continue_drag(pos2(230.0, 190.0), sel);
-    let Some(Mark::Rect { a, b, ellipse: true, .. }) = ed.current else { panic!("no ellipse") };
+    let Some(Mark::Rect {
+        a,
+        b,
+        ellipse: true,
+        ..
+    }) = ed.current
+    else {
+        panic!("no ellipse")
+    };
     assert_eq!((b - a).x, (b - a).y);
 }
 
@@ -405,7 +528,10 @@ fn ellipse_exports_its_outline_and_is_picked_by_it() {
         ellipse: true,
         filled: false,
     };
-    assert!(mark_hit(&ctx, &m, pos2(20.0, 50.0)), "left edge of the curve");
+    assert!(
+        mark_hit(&ctx, &m, pos2(20.0, 50.0)),
+        "left edge of the curve"
+    );
     assert!(!mark_hit(&ctx, &m, pos2(100.0, 50.0)), "centre");
     assert!(!mark_hit(&ctx, &m, pos2(22.0, 22.0)), "bounding-box corner");
     ed.push_mark(m);
@@ -430,7 +556,11 @@ fn text_styles_export_outline_and_box() {
             style,
         });
         let out = ed.render();
-        let black = out.rgba.chunks(4).filter(|p| p[0] < 40 && p[1] < 40 && p[2] < 40).count();
+        let black = out
+            .rgba
+            .chunks(4)
+            .filter(|p| p[0] < 40 && p[1] < 40 && p[2] < 40)
+            .count();
         (black, pixel(&out, 30 - 4, 32))
     };
     let (plain, _) = black_pixels(TextStyle::Plain);
@@ -438,9 +568,17 @@ fn text_styles_export_outline_and_box() {
     let (boxed, in_padding) = black_pixels(TextStyle::Box);
     assert_eq!(plain, 0);
     assert!(outline > 50, "outline drew {outline} black pixels");
-    assert_eq!(beside_outline, [255, 255, 255, 255], "outline hugs the letters");
+    assert_eq!(
+        beside_outline,
+        [255, 255, 255, 255],
+        "outline hugs the letters"
+    );
     assert!(boxed > outline, "box fills behind the text");
-    assert_eq!(in_padding, [0, 0, 0, 255], "the box reaches into the padding");
+    assert_eq!(
+        in_padding,
+        [0, 0, 0, 255],
+        "the box reaches into the padding"
+    );
 }
 
 /// Filled shapes export solid (smooth ellipse edge) and are picked anywhere inside.
@@ -456,9 +594,18 @@ fn filled_shapes_export_solid_and_are_picked_inside() {
         filled: true,
     };
     let (rect, ell) = (shape(false), shape(true));
-    assert!(mark_hit(&ctx, &rect, pos2(100.0, 50.0)), "inside the rectangle");
-    assert!(mark_hit(&ctx, &ell, pos2(100.0, 50.0)), "inside the ellipse");
-    assert!(!mark_hit(&ctx, &ell, pos2(24.0, 24.0)), "the ellipse's corner is outside");
+    assert!(
+        mark_hit(&ctx, &rect, pos2(100.0, 50.0)),
+        "inside the rectangle"
+    );
+    assert!(
+        mark_hit(&ctx, &ell, pos2(100.0, 50.0)),
+        "inside the ellipse"
+    );
+    assert!(
+        !mark_hit(&ctx, &ell, pos2(24.0, 24.0)),
+        "the ellipse's corner is outside"
+    );
 
     let render = |m| {
         let mut ed = editor();
@@ -476,7 +623,11 @@ fn filled_shapes_export_solid_and_are_picked_inside() {
     assert_eq!(pixel(&out, 100, 50), blue);
     assert_eq!(pixel(&out, 22, 50), blue, "filled up to the left edge");
     assert_eq!(pixel(&out, 22, 22), white, "corner stays clear");
-    let soft = out.rgba.chunks(4).filter(|p| p[0] > 20 && p[0] < 235).count();
+    let soft = out
+        .rgba
+        .chunks(4)
+        .filter(|p| p[0] > 20 && p[0] < 235)
+        .count();
     assert!(soft > 50, "smooth (blended) edge pixels: {soft}");
 }
 
@@ -493,7 +644,14 @@ fn fill_switch_changes_the_picked_shape_with_undo() {
     });
     ed.picked = Some(0);
     ed.set_fill(true);
-    assert!(matches!(ed.marks[0], Mark::Rect { filled: true, ellipse: true, .. }));
+    assert!(matches!(
+        ed.marks[0],
+        Mark::Rect {
+            filled: true,
+            ellipse: true,
+            ..
+        }
+    ));
     assert!(ed.filled, "new shapes are filled too");
     ed.undo();
     assert!(matches!(ed.marks[0], Mark::Rect { filled: false, .. }));
@@ -530,10 +688,22 @@ fn text_style_applies_to_the_picked_text_with_undo() {
     });
     ed.picked = Some(0);
     ed.set_text_style(TextStyle::Box);
-    assert!(matches!(ed.marks[0], Mark::Text { style: TextStyle::Box, .. }));
+    assert!(matches!(
+        ed.marks[0],
+        Mark::Text {
+            style: TextStyle::Box,
+            ..
+        }
+    ));
     assert_eq!(ed.text_style, TextStyle::Box, "new text uses it too");
     ed.undo();
-    assert!(matches!(ed.marks[0], Mark::Text { style: TextStyle::Plain, .. }));
+    assert!(matches!(
+        ed.marks[0],
+        Mark::Text {
+            style: TextStyle::Plain,
+            ..
+        }
+    ));
 }
 
 /// Clicking a preset in the open palette sets the colour (also on the picked
@@ -544,8 +714,10 @@ fn palette_preset_sets_the_color() {
     let mut ed = editing_editor(&ctx);
     ed.push_mark(line(pos2(150.0, 150.0), pos2(250.0, 250.0)));
     ed.picked = Some(0);
-    let presets: Vec<Color32> =
-        PRESET_COLORS.iter().map(|&(_, [r, g, b])| Color32::from_rgb(r, g, b)).collect();
+    let presets: Vec<Color32> = PRESET_COLORS
+        .iter()
+        .map(|&(_, [r, g, b])| Color32::from_rgb(r, g, b))
+        .collect();
     // Find a preset by clicking along the area under the toolbar.
     let mut hit = None;
     'scan: for y in (340..440).step_by(4) {
@@ -562,7 +734,10 @@ fn palette_preset_sets_the_color() {
     }
     let c = hit.expect("no click hit a preset in the palette");
     assert!(!ed.palette_open, "picking a preset closes the palette");
-    assert!(matches!(ed.marks[0], Mark::Line { color, .. } if color == c), "picked mark recolored");
+    assert!(
+        matches!(ed.marks[0], Mark::Line { color, .. } if color == c),
+        "picked mark recolored"
+    );
 }
 
 /// A click outside the open palette only closes it: nothing gets drawn, and a
@@ -587,7 +762,14 @@ fn click_outside_closes_the_palette_without_drawing() {
 #[test]
 fn recent_colors_are_newest_first_without_presets_or_repeats() {
     let mut ed = editor();
-    for c in [(1, 1, 1), (2, 2, 2), (255, 40, 40), (1, 1, 1), (3, 3, 3), (4, 4, 4)] {
+    for c in [
+        (1, 1, 1),
+        (2, 2, 2),
+        (255, 40, 40),
+        (1, 1, 1),
+        (3, 3, 3),
+        (4, 4, 4),
+    ] {
         ed.color = Color32::from_rgb(c.0, c.1, c.2);
         ed.palette_open = true;
         ed.close_palette();
@@ -621,11 +803,16 @@ fn area_button_switches_the_eraser_mode() {
             drive(&mut ed, &ctx, vec![Event::PointerMoved(p)]);
             drive(&mut ed, &ctx, vec![click(p, true)]);
             drive(&mut ed, &ctx, vec![click(p, false)]);
-            if ed.eraser_area { hits.push((x, y)); }
+            if ed.eraser_area {
+                hits.push((x, y));
+            }
             drive(&mut ed, &ctx, vec![Event::PointerGone]);
         }
     }
-    assert!(!hits.is_empty(), "no click on the toolbar turned on Area mode");
+    assert!(
+        !hits.is_empty(),
+        "no click on the toolbar turned on Area mode"
+    );
 }
 
 #[test]
@@ -633,19 +820,23 @@ fn area_eraser_works_with_a_real_mouse_drag() {
     let ctx = ctx();
     let mut ed = editor();
     drive(&mut ed, &ctx, vec![]); // first frame: texture, layout
-    // On an 800×600 screen, away from the toolbars (which sit under it).
+                                  // On an 800×600 screen, away from the toolbars (which sit under it).
     ed.selection = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(400.0, 300.0)));
     ed.editing = true;
     ed.push_mark(line(pos2(120.0, 200.0), pos2(380.0, 200.0)));
     ed.tool = Tool::Eraser;
     ed.eraser_area = true;
     mouse_drag(&mut ed, &ctx, pos2(150.0, 150.0), pos2(250.0, 250.0));
-    let kinds: Vec<&str> = ed.marks.iter().map(|m| match m {
-        Mark::EraseArea { .. } => "area",
-        Mark::Erase { .. } => "brush",
-        Mark::Line { .. } => "line",
-        _ => "other",
-    }).collect();
+    let kinds: Vec<&str> = ed
+        .marks
+        .iter()
+        .map(|m| match m {
+            Mark::EraseArea { .. } => "area",
+            Mark::Erase { .. } => "brush",
+            Mark::Line { .. } => "line",
+            _ => "other",
+        })
+        .collect();
     assert_eq!(kinds, ["line", "area"], "selection now {:?}", ed.selection);
 }
 
@@ -700,8 +891,16 @@ fn pin_key_from_the_settings_pins_in_the_editor() {
         modifiers: mods,
     };
     drive(&mut ed, &ctx, vec![key(Key::F3, Modifiers::NONE)]);
-    assert!(ed.outcome.lock().unwrap().is_none(), "F3 is no longer the pin key");
-    let ctrl_shift = Modifiers { ctrl: true, shift: true, command: true, ..Default::default() };
+    assert!(
+        ed.outcome.lock().unwrap().is_none(),
+        "F3 is no longer the pin key"
+    );
+    let ctrl_shift = Modifiers {
+        ctrl: true,
+        shift: true,
+        command: true,
+        ..Default::default()
+    };
     // Like a real window: the held modifiers are part of the frame's input too.
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
@@ -727,7 +926,10 @@ fn eraser_draws_over_marks_instead_of_grabbing_them() {
     ed.end_drag();
     assert_eq!(ed.marks.len(), 2);
     assert!(matches!(&ed.marks[1], Mark::Erase { points, .. } if points.len() == 2));
-    assert!(matches!(ed.marks[0], Mark::Line { a, .. } if a == pos2(10.0, 10.0)), "not moved");
+    assert!(
+        matches!(ed.marks[0], Mark::Line { a, .. } if a == pos2(10.0, 10.0)),
+        "not moved"
+    );
     assert_eq!(ed.picked, None, "an eraser stroke isn't selected");
     assert!(!mark_hit(&ctx, &ed.marks[1], pos2(70.0, 11.0)));
 }
@@ -757,7 +959,9 @@ fn picked_box_resizes_from_its_grips_with_undo() {
     assert!(matches!(ed.drag, Drag::ResizeMark { index: 0, .. }));
     ed.continue_drag(pos2(90.0, 70.0), sel);
     ed.end_drag();
-    let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Rect { a, b, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!((*a, *b), (pos2(20.0, 20.0), pos2(90.0, 70.0)));
 
     // The left edge grip dragged past the right side flips the box.
@@ -765,7 +969,9 @@ fn picked_box_resizes_from_its_grips_with_undo() {
     assert!(matches!(ed.drag, Drag::ResizeMark { .. }));
     ed.continue_drag(pos2(120.0, 45.0), sel);
     ed.end_drag();
-    let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Rect { a, b, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!((*a, *b), (pos2(90.0, 20.0), pos2(120.0, 70.0)));
 
     ed.undo();
@@ -792,8 +998,14 @@ fn shift_on_a_corner_grip_keeps_the_box_square() {
     ed.drag = ed.begin_drag(&ctx, sel, pos2(60.0, 50.0));
     ed.continue_drag(pos2(100.0, 70.0), sel);
     ed.end_drag();
-    let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
-    assert_eq!((*a, *b), (pos2(20.0, 20.0), pos2(100.0, 100.0)), "a circle, kept inside");
+    let Mark::Rect { a, b, .. } = &ed.marks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (*a, *b),
+        (pos2(20.0, 20.0), pos2(100.0, 100.0)),
+        "a circle, kept inside"
+    );
 }
 
 #[test]
@@ -815,21 +1027,34 @@ fn ctrl_arrows_resize_the_picked_box_not_the_region() {
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: egui::Modifiers { ctrl: true, command: true, shift, ..Default::default() },
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            command: true,
+            shift,
+            ..Default::default()
+        },
     };
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
-        modifiers: egui::Modifiers { ctrl: true, command: true, ..Default::default() },
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        },
         events: vec![key(Key::ArrowRight, false), key(Key::ArrowDown, false)],
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| ed.frame(ctx));
-    let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Rect { a, b, .. } = &ed.marks[0] else {
+        panic!()
+    };
     let s = 1.0 / ed.scale;
     assert_eq!((*a, *b), (pos2(150.0, 150.0), pos2(200.0 + s, 200.0 + s)));
     assert_eq!(ed.selection, Some(sel), "the region stays");
     ed.undo(); // both keys came in one frame: one undo step
-    let Mark::Rect { b, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Rect { b, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!(*b, pos2(200.0, 200.0));
 }
 
@@ -852,10 +1077,18 @@ fn picked_line_ends_drag_and_keep_the_bend() {
 
     ed.picked = Some(0);
     ed.drag = ed.begin_drag(&ctx, sel, pos2(110.0, 50.0));
-    assert!(matches!(ed.drag, Drag::LineEnd { index: 0, b_end: true }));
+    assert!(matches!(
+        ed.drag,
+        Drag::LineEnd {
+            index: 0,
+            b_end: true
+        }
+    ));
     ed.continue_drag(pos2(150.0, 90.0), sel);
     ed.end_drag();
-    let Mark::Line { a, b, mid, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Line { a, b, mid, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!((*a, *b), (pos2(10.0, 50.0), pos2(150.0, 90.0)));
     assert_eq!(*mid, pos2(80.0, 50.0), "same offset from the new midpoint");
 
@@ -865,7 +1098,9 @@ fn picked_line_ends_drag_and_keep_the_bend() {
     assert!(matches!(ed.drag, Drag::LineEnd { b_end: false, .. }));
     ed.continue_drag(pos2(60.0, 88.0), sel);
     ed.end_drag();
-    let Mark::Line { a, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Line { a, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert!((a.y - 90.0).abs() < 0.01, "horizontal from b: {a:?}");
 
     ed.undo();
@@ -889,11 +1124,20 @@ fn dragging_a_text_corner_scales_it_and_keeps_the_opposite_corner() {
     });
     let original = ed.marks.clone();
     let bounds = |ed: &Editor| match &ed.marks[0] {
-        Mark::Text { pos, text, size, style, .. } => text_bounds(&ctx, *pos, text, *size, *style),
+        Mark::Text {
+            pos,
+            text,
+            size,
+            style,
+            ..
+        } => text_bounds(&ctx, *pos, text, *size, *style),
         _ => panic!(),
     };
     let r = bounds(&ed);
-    assert!(ed.text_grip_at(&ctx, r.right_bottom()).is_none(), "no grips until picked");
+    assert!(
+        ed.text_grip_at(&ctx, r.right_bottom()).is_none(),
+        "no grips until picked"
+    );
     ed.picked = Some(0);
 
     // Bottom-right corner (its grip sits 4 points outside), dragged to double the size.
@@ -902,18 +1146,30 @@ fn dragging_a_text_corner_scales_it_and_keeps_the_opposite_corner() {
     assert!(matches!(ed.drag, Drag::ResizeText { index: 0, .. }));
     ed.continue_drag(r.min + r.size() * 2.0, sel);
     ed.end_drag();
-    let Mark::Text { size, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Text { size, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert!((size - 40.0).abs() < 0.01, "size {size}");
     let big = bounds(&ed);
-    assert!(big.min.distance(r.min) < 1.5, "top-left stays: {:?} vs {:?}", big.min, r.min);
-    assert!((ed.text_size() - 40.0).abs() < 0.01, "the toolbar shows the new size");
+    assert!(
+        big.min.distance(r.min) < 1.5,
+        "top-left stays: {:?} vs {:?}",
+        big.min,
+        r.min
+    );
+    assert!(
+        (ed.text_size() - 40.0).abs() < 0.01,
+        "the toolbar shows the new size"
+    );
 
     // Top-left corner dragged in: shrinks toward the bottom-right corner.
     ed.drag = ed.begin_drag(&ctx, sel, big.left_top() - vec2(4.0, 4.0));
     assert!(matches!(ed.drag, Drag::ResizeText { .. }));
     ed.continue_drag(big.min + big.size() * 0.5, sel);
     ed.end_drag();
-    let Mark::Text { size, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Text { size, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert!((size - 20.0).abs() < 0.01, "size {size}");
     let small = bounds(&ed);
     assert!(small.max.distance(big.max) < 1.5, "bottom-right stays");
@@ -966,7 +1222,12 @@ fn step_tool_clicks_drop_numbered_circles_that_export() {
     let mut ed = editor();
     ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
     let blue = Color32::from_rgb(0, 0, 255);
-    ed.push_mark(Mark::Step { pos: pos2(100.0, 50.0), n: 1, color: blue, size: 20.0 });
+    ed.push_mark(Mark::Step {
+        pos: pos2(100.0, 50.0),
+        n: 1,
+        color: blue,
+        size: 20.0,
+    });
     let out = ed.render();
     assert_eq!(pixel(&out, 115, 50), [0, 0, 255, 255], "inside the disc");
     let ring = pixel(&out, 100, 69);
@@ -989,7 +1250,11 @@ fn shift_click_and_shift_drag_pick_several_marks() {
     ed.shift_down = true;
     ed.toggle_pick(2);
     assert_eq!(ed.picks(), [0, 2]);
-    assert_eq!(ed.single_pick(), None, "no resize grips with several picked");
+    assert_eq!(
+        ed.single_pick(),
+        None,
+        "no resize grips with several picked"
+    );
     assert!(ed.mark_grip_at(pos2(30.0, 30.0)).is_none());
     ed.toggle_pick(0);
     assert_eq!(ed.picks(), [2], "Shift+click again takes it out");
@@ -1030,7 +1295,10 @@ fn several_picked_marks_move_recolor_and_delete_together() {
         Mark::Rect { a, .. } => a.y,
         _ => panic!(),
     };
-    assert_eq!(ed.marks.iter().map(top).collect::<Vec<_>>(), [40.0, 10.0, 40.0]);
+    assert_eq!(
+        ed.marks.iter().map(top).collect::<Vec<_>>(),
+        [40.0, 10.0, 40.0]
+    );
     assert_eq!(ed.picks(), [0, 2], "still both picked");
 
     ed.color = Color32::GREEN;
@@ -1059,9 +1327,21 @@ fn ctrl_a_picks_all_and_ctrl_d_duplicates_them() {
     let ctx = ctx();
     let mut ed = editing_editor(&ctx);
     ed.push_mark(rect_at(150.0, 150.0));
-    ed.push_mark(Mark::Step { pos: pos2(250.0, 200.0), n: 1, color: Color32::RED, size: 14.0 });
-    ed.push_mark(Mark::Erase { points: vec![pos2(300.0, 200.0)], width: 8.0 });
-    let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+    ed.push_mark(Mark::Step {
+        pos: pos2(250.0, 200.0),
+        n: 1,
+        color: Color32::RED,
+        size: 14.0,
+    });
+    ed.push_mark(Mark::Erase {
+        points: vec![pos2(300.0, 200.0)],
+        width: 8.0,
+    });
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
     let press = |ed: &mut Editor, key| {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
@@ -1103,7 +1383,10 @@ fn text_sizes_cover_13_to_200_and_round_trip() {
         let w = 1.0 + k as f32 * 0.1;
         let size = text_size_for(w);
         assert!(size > last, "grows steadily at {w}");
-        assert!((width_for_text(size) - w).abs() < 0.001, "round trip at {w}");
+        assert!(
+            (width_for_text(size) - w).abs() < 0.001,
+            "round trip at {w}"
+        );
         last = size;
     }
 }
@@ -1129,7 +1412,9 @@ fn esc_unpicks_first_then_cancels() {
         };
         let out = ctx.run(input, |ctx| ed.frame(ctx));
         out.viewport_output.values().any(|v| {
-            v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close))
+            v.commands
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::Close))
         })
     };
     assert!(!esc(&mut ed), "the first Esc doesn't close the editor");
@@ -1153,13 +1438,17 @@ fn move_delete_undo_redo() {
     ed.continue_drag(pos2(15.0, 20.0), sel);
     ed.continue_drag(pos2(15.0, 30.0), sel);
     ed.end_drag();
-    let Mark::Line { a, b, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Line { a, b, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!((*a, *b), (pos2(10.0, 30.0), pos2(60.0, 30.0)));
 
     ed.undo();
     assert!(ed.marks == original, "undo restores the position");
     ed.redo();
-    let Mark::Line { a, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Line { a, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!(*a, pos2(10.0, 30.0));
 
     // Pressing on a mark without moving it leaves no extra undo step.
@@ -1192,11 +1481,19 @@ fn wheel_resizes_the_last_drawn_mark_in_one_undo_step() {
         ed.width = 4.0 + k as f32;
         ed.restyle_picked(t, true, false);
     }
-    let Mark::Line { width, color, .. } = &ed.marks[0] else { panic!() };
-    assert_eq!((*width, *color), (6.0, Color32::RED), "size changed, colour kept");
+    let Mark::Line { width, color, .. } = &ed.marks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (*width, *color),
+        (6.0, Color32::RED),
+        "size changed, colour kept"
+    );
     assert_eq!(ed.history.len(), steps + 1, "one undo step for the burst");
     ed.undo();
-    let Mark::Line { width, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Line { width, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!(*width, 3.0);
 }
 
@@ -1215,8 +1512,13 @@ fn picking_loads_the_marks_style() {
     // Recolouring a marker keeps it translucent.
     ed.color = Color32::from_rgb(0, 0, 255);
     ed.restyle_picked(5.0, false, true);
-    let Mark::Pen { color, width, .. } = &ed.marks[0] else { panic!() };
-    assert_eq!((*color, *width), (Color32::from_rgba_unmultiplied(0, 0, 255, 100), 20.0));
+    let Mark::Pen { color, width, .. } = &ed.marks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (*color, *width),
+        (Color32::from_rgba_unmultiplied(0, 0, 255, 100), 20.0)
+    );
 }
 
 /// Timing check: `cargo test --release --bin pixtack rebuild_speed -- --ignored --nocapture`
@@ -1224,17 +1526,34 @@ fn picking_loads_the_marks_style() {
 #[ignore]
 fn rebuild_speed() {
     let ctx = ctx();
-    let shot = Shot { width: 1920, height: 1080, rgba: vec![128; 1920 * 1080 * 4] };
+    let shot = Shot {
+        width: 1920,
+        height: 1080,
+        rgba: vec![128; 1920 * 1080 * 4],
+    };
     let mut ed = Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)));
     ed.scale = 1.25;
-    ed.marks.push(Mark::Effect { a: pos2(100.0, 100.0), b: pos2(600.0, 500.0), kind: Effect::Blur, strength: 12.0 });
-    ed.marks.push(Mark::Effect { a: pos2(700.0, 100.0), b: pos2(1200.0, 500.0), kind: Effect::Mosaic, strength: 14.0 });
+    ed.marks.push(Mark::Effect {
+        a: pos2(100.0, 100.0),
+        b: pos2(600.0, 500.0),
+        kind: Effect::Blur,
+        strength: 12.0,
+    });
+    ed.marks.push(Mark::Effect {
+        a: pos2(700.0, 100.0),
+        b: pos2(1200.0, 500.0),
+        kind: Effect::Mosaic,
+        strength: 14.0,
+    });
     ed.rebuild_effects(&ctx);
     let t = std::time::Instant::now();
     for _ in 0..20 {
         ed.rebuild_effects(&ctx);
     }
-    println!("rebuild: {:.1} ms each", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
+    println!(
+        "rebuild: {:.1} ms each",
+        t.elapsed().as_secs_f64() * 1000.0 / 20.0
+    );
     let ms = |f: &mut dyn FnMut()| {
         let t = std::time::Instant::now();
         for _ in 0..20 {
@@ -1244,26 +1563,45 @@ fn rebuild_speed() {
     };
     let mut img = ed.original.clone();
     println!("clone: {:.1} ms", ms(&mut || img = ed.original.clone()));
-    println!("blur 625x500 r15: {:.1} ms", ms(&mut || raster::blur(&mut img, 125, 125, 750, 625, 15)));
-    println!("mosaic 625x500: {:.1} ms", ms(&mut || raster::pixelate(&mut img, 875, 125, 1500, 625, 18)));
-    println!("to ColorImage: {:.1} ms", ms(&mut || {
-        let _ = egui::ColorImage::from_rgba_unmultiplied([1920, 1080], &img.rgba);
-    }));
+    println!(
+        "blur 625x500 r15: {:.1} ms",
+        ms(&mut || raster::blur(&mut img, 125, 125, 750, 625, 15))
+    );
+    println!(
+        "mosaic 625x500: {:.1} ms",
+        ms(&mut || raster::pixelate(&mut img, 875, 125, 1500, 625, 18))
+    );
+    println!(
+        "to ColorImage: {:.1} ms",
+        ms(&mut || {
+            let _ = egui::ColorImage::from_rgba_unmultiplied([1920, 1080], &img.rgba);
+        })
+    );
 }
 
 #[test]
 fn reediting_text_is_one_undo_step() {
     let mut ed = editor();
-    ed.push_mark(Mark::Text { pos: pos2(5.0, 5.0), text: "old".into(), color: Color32::BLUE, size: 22.0, style: TextStyle::Plain });
+    ed.push_mark(Mark::Text {
+        pos: pos2(5.0, 5.0),
+        text: "old".into(),
+        color: Color32::BLUE,
+        size: 22.0,
+        style: TextStyle::Plain,
+    });
     ed.reedit_text(0);
     assert!(ed.marks.is_empty());
     assert_eq!(ed.color, Color32::BLUE);
     assert!((ed.text_size() - 22.0).abs() < 0.01, "same size as before");
     ed.typing.as_mut().unwrap().text = "new".into();
     ed.commit_text();
-    let Mark::Text { text, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Text { text, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!(text, "new");
     ed.undo();
-    let Mark::Text { text, .. } = &ed.marks[0] else { panic!() };
+    let Mark::Text { text, .. } = &ed.marks[0] else {
+        panic!()
+    };
     assert_eq!(text, "old");
 }

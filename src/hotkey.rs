@@ -101,7 +101,11 @@ impl Registered {
         };
         let capture = one(&s.capture_hotkey);
         // The same key twice can't be registered; capture wins.
-        let pin = if s.pin_hotkey == s.capture_hotkey { None } else { one(&s.pin_hotkey) };
+        let pin = if s.pin_hotkey == s.capture_hotkey {
+            None
+        } else {
+            one(&s.pin_hotkey)
+        };
         Registered { capture, pin }
     }
 
@@ -134,7 +138,9 @@ impl Registered {
 /// When the settings file was last changed (None if there's none).
 #[cfg(windows)]
 fn settings_mtime() -> Option<std::time::SystemTime> {
-    std::fs::metadata(crate::settings::settings_path()).and_then(|m| m.modified()).ok()
+    std::fs::metadata(crate::settings::settings_path())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -180,14 +186,21 @@ pub fn run() -> Result<()> {
         let mut mtime = settings_mtime();
         // "Capture\tF1": the text after the tab is shown right-aligned as the key.
         let label = |name: &str, hk: &Hotkey| {
-            if hk.is_none() { name.to_owned() } else { format!("{name}\t{hk}") }
+            if hk.is_none() {
+                name.to_owned()
+            } else {
+                format!("{name}\t{hk}")
+            }
         };
         let tooltip = |s: &Settings| {
-            let parts: Vec<String> = [(&s.capture_hotkey, "capture"), (&s.pin_hotkey, "pin clipboard")]
-                .into_iter()
-                .filter(|(hk, _)| !hk.is_none())
-                .map(|(hk, name)| format!("{hk} {name}"))
-                .collect();
+            let parts: Vec<String> = [
+                (&s.capture_hotkey, "capture"),
+                (&s.pin_hotkey, "pin clipboard"),
+            ]
+            .into_iter()
+            .filter(|(hk, _)| !hk.is_none())
+            .map(|(hk, name)| format!("{hk} {name}"))
+            .collect();
             if parts.is_empty() {
                 "Pixtack".to_owned()
             } else {
@@ -315,7 +328,10 @@ fn bring_settings_to_front() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
-    let title: Vec<u16> = crate::settings_window::TITLE.encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = crate::settings_window::TITLE
+        .encode_utf16()
+        .chain([0])
+        .collect();
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if !hwnd.is_null() {
@@ -350,7 +366,9 @@ pub mod startup {
         let (key, name) = (wide(RUN), wide(NAME));
         unsafe {
             if on {
-                let Ok(exe) = std::env::current_exe() else { return };
+                let Ok(exe) = std::env::current_exe() else {
+                    return;
+                };
                 let data = wide(&command(&exe));
                 let r = RegSetKeyValueW(
                     HKEY_CURRENT_USER,

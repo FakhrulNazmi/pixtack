@@ -60,7 +60,10 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let mut out = String::from("# Pixtack settings. Edit in Settings (tray menu), or here.\n");
         let mut put = |k: &str, v: Value| out.push_str(&format!("{k} = {}\n", v.to_text()));
-        put("capture_hotkey", Value::Str(self.capture_hotkey.to_string()));
+        put(
+            "capture_hotkey",
+            Value::Str(self.capture_hotkey.to_string()),
+        );
         put("pin_hotkey", Value::Str(self.pin_hotkey.to_string()));
         put("save_folder", Value::Str(self.save_folder.clone()));
         put("save_without_asking", Value::Bool(self.save_without_asking));
@@ -76,13 +79,20 @@ impl Settings {
         let map = parse(text);
         let d = Settings::default();
         let hotkey = |k: &str, dflt: Hotkey| {
-            map.get(k).and_then(Value::str).and_then(Hotkey::parse).unwrap_or(dflt)
+            map.get(k)
+                .and_then(Value::str)
+                .and_then(Hotkey::parse)
+                .unwrap_or(dflt)
         };
         let boolean = |k: &str, dflt: bool| map.get(k).and_then(Value::bool).unwrap_or(dflt);
         Settings {
             capture_hotkey: hotkey("capture_hotkey", d.capture_hotkey),
             pin_hotkey: hotkey("pin_hotkey", d.pin_hotkey),
-            save_folder: map.get("save_folder").and_then(Value::str).unwrap_or_default().to_owned(),
+            save_folder: map
+                .get("save_folder")
+                .and_then(Value::str)
+                .unwrap_or_default()
+                .to_owned(),
             save_without_asking: boolean("save_without_asking", d.save_without_asking),
             format: match map.get("format").and_then(Value::str) {
                 Some(f) if f.eq_ignore_ascii_case("jpg") || f.eq_ignore_ascii_case("jpeg") => {
@@ -104,7 +114,9 @@ impl Settings {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path).map(|t| Self::from_text(&t)).unwrap_or_default()
+        std::fs::read_to_string(path)
+            .map(|t| Self::from_text(&t))
+            .unwrap_or_default()
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -152,7 +164,11 @@ impl State {
             self.ellipse,
             self.filled,
             Value::Str(self.text_style.clone()).to_text(),
-            self.recent_colors.iter().map(|&c| hex_color(c)).collect::<Vec<_>>().join(",")
+            self.recent_colors
+                .iter()
+                .map(|&c| hex_color(c))
+                .collect::<Vec<_>>()
+                .join(",")
         )
     }
 
@@ -163,15 +179,26 @@ impl State {
             tool: map.get("tool")?.str()?.to_owned(),
             color: parse_hex_color(map.get("color")?.str()?)?,
             width: map.get("width")?.float()?.clamp(1.0, 12.0) as f32,
-            eraser_area: map.get("eraser_area").and_then(Value::bool).unwrap_or(false),
+            eraser_area: map
+                .get("eraser_area")
+                .and_then(Value::bool)
+                .unwrap_or(false),
             ellipse: map.get("ellipse").and_then(Value::bool).unwrap_or(false),
             filled: map.get("filled").and_then(Value::bool).unwrap_or(false),
-            text_style: map.get("text_style").and_then(Value::str).unwrap_or("Plain").to_owned(),
+            text_style: map
+                .get("text_style")
+                .and_then(Value::str)
+                .unwrap_or("Plain")
+                .to_owned(),
             // Older files have none; bad entries are skipped.
             recent_colors: map
                 .get("recent_colors")
                 .and_then(Value::str)
-                .map(|s| s.split(',').filter_map(|c| parse_hex_color(c.trim())).collect())
+                .map(|s| {
+                    s.split(',')
+                        .filter_map(|c| parse_hex_color(c.trim()))
+                        .collect()
+                })
                 .unwrap_or_default(),
         })
     }
@@ -192,7 +219,12 @@ fn parse_hex_color(text: &str) -> Option<[u8; 4]> {
         return None;
     }
     let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
-    Some([byte(0)?, byte(2)?, byte(4)?, if hex.len() == 8 { byte(6)? } else { 255 }])
+    Some([
+        byte(0)?,
+        byte(2)?,
+        byte(4)?,
+        if hex.len() == 8 { byte(6)? } else { 255 },
+    ])
 }
 
 fn hex_color([r, g, b, a]: [u8; 4]) -> String {
@@ -206,9 +238,9 @@ pub fn config_dir() -> PathBuf {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         return PathBuf::from(appdata).join("Pixtack");
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
-    });
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
     base.unwrap_or_else(std::env::temp_dir).join("pixtack")
 }
 
@@ -230,7 +262,8 @@ fn pictures_dir() -> PathBuf {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{FOLDERID_Pictures, SHGetKnownFolderPath};
     let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
-    let ok = unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, 0, std::ptr::null_mut(), &mut raw) } == 0;
+    let ok =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, 0, std::ptr::null_mut(), &mut raw) } == 0;
     let mut path = None;
     if ok && !raw.is_null() {
         let len = (0..).take_while(|&i| unsafe { *raw.add(i) } != 0).count();
@@ -279,13 +312,25 @@ pub struct Hotkey {
 
 /// Keys a hotkey can use, besides A–Z, 0–9 and F1–F24.
 const NAMED_KEYS: [&str; 11] = [
-    "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Space", "ArrowUp", "ArrowDown",
-    "ArrowLeft", "ArrowRight",
+    "Insert",
+    "Delete",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Space",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
 ];
 
 impl Hotkey {
     pub fn key(name: &str) -> Self {
-        Hotkey { key: name.to_owned(), ..Default::default() }
+        Hotkey {
+            key: name.to_owned(),
+            ..Default::default()
+        }
     }
 
     pub fn is_none(&self) -> bool {
@@ -317,7 +362,8 @@ impl Hotkey {
     /// Letters, digits, Space and arrows alone would block normal typing.
     pub fn needs_modifier(&self) -> bool {
         let plain = !(self.ctrl || self.alt || self.win);
-        let typing_key = self.key.len() == 1 || self.key == "Space" || self.key.starts_with("Arrow");
+        let typing_key =
+            self.key.len() == 1 || self.key == "Space" || self.key.starts_with("Arrow");
         plain && typing_key && !self.is_none()
     }
 
@@ -334,7 +380,9 @@ impl Hotkey {
 
     /// Whether this hotkey was just pressed in an egui window.
     pub fn pressed_in(&self, i: &eframe::egui::InputState) -> bool {
-        let Some(key) = eframe::egui::Key::from_name(&self.key) else { return false };
+        let Some(key) = eframe::egui::Key::from_name(&self.key) else {
+            return false;
+        };
         let m = i.modifiers;
         !self.is_none()
             && i.key_pressed(key)
@@ -362,7 +410,12 @@ impl std::fmt::Display for Hotkey {
         if self.is_none() {
             return Ok(());
         }
-        for (on, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+"), (self.win, "Win+")] {
+        for (on, name) in [
+            (self.ctrl, "Ctrl+"),
+            (self.alt, "Alt+"),
+            (self.shift, "Shift+"),
+            (self.win, "Win+"),
+        ] {
             if on {
                 f.write_str(name)?;
             }
@@ -376,12 +429,20 @@ fn canonical_key(name: &str) -> Option<String> {
     let name = name.trim();
     let mut chars = name.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
-        return c.is_ascii_alphanumeric().then(|| c.to_ascii_uppercase().to_string());
+        return c
+            .is_ascii_alphanumeric()
+            .then(|| c.to_ascii_uppercase().to_string());
     }
-    if let Some(n) = name.strip_prefix(['F', 'f']).and_then(|n| n.parse::<u8>().ok()) {
+    if let Some(n) = name
+        .strip_prefix(['F', 'f'])
+        .and_then(|n| n.parse::<u8>().ok())
+    {
         return (1..=24).contains(&n).then(|| format!("F{n}"));
     }
-    NAMED_KEYS.iter().find(|k| k.eq_ignore_ascii_case(name)).map(|k| k.to_string())
+    NAMED_KEYS
+        .iter()
+        .find(|k| k.eq_ignore_ascii_case(name))
+        .map(|k| k.to_string())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -391,8 +452,9 @@ fn key_code(key: &str) -> Option<global_hotkey::hotkey::Code> {
         KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
         KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
     ];
-    const DIGITS: [global_hotkey::hotkey::Code; 10] =
-        [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    const DIGITS: [global_hotkey::hotkey::Code; 10] = [
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    ];
     const FKEYS: [global_hotkey::hotkey::Code; 24] = [
         F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20,
         F21, F22, F23, F24,
@@ -401,7 +463,9 @@ fn key_code(key: &str) -> Option<global_hotkey::hotkey::Code> {
     Some(match key {
         _ if key.len() == 1 && c.is_ascii_uppercase() => LETTERS[(c as u8 - b'A') as usize],
         _ if key.len() == 1 && c.is_ascii_digit() => DIGITS[(c as u8 - b'0') as usize],
-        _ if key.starts_with('F') && key.len() > 1 => FKEYS[key[1..].parse::<usize>().ok()?.checked_sub(1)?],
+        _ if key.starts_with('F') && key.len() > 1 => {
+            FKEYS[key[1..].parse::<usize>().ok()?.checked_sub(1)?]
+        }
         "Insert" => Insert,
         "Delete" => Delete,
         "Home" => Home,
@@ -487,11 +551,12 @@ impl Value {
         match t {
             "true" => Some(Value::Bool(true)),
             "false" => Some(Value::Bool(false)),
-            _ => t
-                .parse::<i64>()
-                .map(Value::Int)
-                .ok()
-                .or_else(|| t.parse::<f64>().ok().filter(|f| f.is_finite()).map(Value::Float)),
+            _ => t.parse::<i64>().map(Value::Int).ok().or_else(|| {
+                t.parse::<f64>()
+                    .ok()
+                    .filter(|f| f.is_finite())
+                    .map(Value::Float)
+            }),
         }
     }
 }
@@ -544,22 +609,37 @@ mod tests {
         assert_eq!(s.jpg_quality, 100);
         assert!(!s.save_without_asking);
         assert!(!s.remember_tool);
-        assert_eq!(Settings::load_from(Path::new("Z:/no/such/file.toml")), Settings::default());
+        assert_eq!(
+            Settings::load_from(Path::new("Z:/no/such/file.toml")),
+            Settings::default()
+        );
     }
 
     #[test]
     fn a_byte_order_mark_doesnt_hide_the_first_setting() {
-        let s = Settings::from_text("\u{feff}capture_hotkey = \"Ctrl+Shift+F9\"\r\npin_hotkey = \"F10\"\r\n");
+        let s = Settings::from_text(
+            "\u{feff}capture_hotkey = \"Ctrl+Shift+F9\"\r\npin_hotkey = \"F10\"\r\n",
+        );
         assert_eq!(s.capture_hotkey.to_string(), "Ctrl+Shift+F9");
         assert_eq!(s.pin_hotkey.to_string(), "F10");
     }
 
     #[test]
     fn hotkeys_parse_and_print() {
-        for text in ["F1", "Ctrl+Shift+A", "Alt+F12", "Ctrl+Alt+Shift+Win+7", "Ctrl+PageUp", ""] {
+        for text in [
+            "F1",
+            "Ctrl+Shift+A",
+            "Alt+F12",
+            "Ctrl+Alt+Shift+Win+7",
+            "Ctrl+PageUp",
+            "",
+        ] {
             assert_eq!(Hotkey::parse(text).unwrap().to_string(), text);
         }
-        assert_eq!(Hotkey::parse(" ctrl + shift + a ").unwrap().to_string(), "Ctrl+Shift+A");
+        assert_eq!(
+            Hotkey::parse(" ctrl + shift + a ").unwrap().to_string(),
+            "Ctrl+Shift+A"
+        );
         assert_eq!(Hotkey::parse("f3").unwrap(), Hotkey::key("F3"));
         for junk in ["Ctrl+", "Hyper+A", "F25", "Ctrl+Banana", "+"] {
             assert_eq!(Hotkey::parse(junk), None, "{junk}");
@@ -579,13 +659,25 @@ mod tests {
     #[test]
     fn hotkeys_convert_for_registering() {
         use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-        assert_eq!(Hotkey::key("F1").to_global(), Some(HotKey::new(None, Code::F1)));
+        assert_eq!(
+            Hotkey::key("F1").to_global(),
+            Some(HotKey::new(None, Code::F1))
+        );
         assert_eq!(
             Hotkey::parse("Ctrl+Shift+A").unwrap().to_global(),
-            Some(HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyA))
+            Some(HotKey::new(
+                Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                Code::KeyA
+            ))
         );
-        assert_eq!(Hotkey::key("7").to_global(), Some(HotKey::new(None, Code::Digit7)));
-        assert_eq!(Hotkey::key("F24").to_global(), Some(HotKey::new(None, Code::F24)));
+        assert_eq!(
+            Hotkey::key("7").to_global(),
+            Some(HotKey::new(None, Code::Digit7))
+        );
+        assert_eq!(
+            Hotkey::key("F24").to_global(),
+            Some(HotKey::new(None, Code::F24))
+        );
         assert_eq!(Hotkey::default().to_global(), None);
     }
 
@@ -607,16 +699,26 @@ mod tests {
         assert!(old.recent_colors.is_empty());
         assert_eq!(old.text_style, "Plain");
         let bad = "tool = \"Pen\"\ncolor = \"#FF0000\"\nwidth = 3\nrecent_colors = \"#12,#00FF00\"";
-        assert_eq!(State::from_text(bad).unwrap().recent_colors, vec![[0, 255, 0, 255]]);
-        assert_eq!(State::from_text("tool = \"Pen\"\ncolor = \"nonsense\"\nwidth = 3"), None);
+        assert_eq!(
+            State::from_text(bad).unwrap().recent_colors,
+            vec![[0, 255, 0, 255]]
+        );
+        assert_eq!(
+            State::from_text("tool = \"Pen\"\ncolor = \"nonsense\"\nwidth = 3"),
+            None
+        );
         assert_eq!(State::from_text(""), None);
     }
 
     #[test]
     fn files_are_written_whole() {
-        let dir = std::env::temp_dir().join(format!("pixtack-settings-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pixtack-settings-test-{}", std::process::id()));
         let path = dir.join("settings.toml");
-        let s = Settings { jpg_quality: 42, ..Default::default() };
+        let s = Settings {
+            jpg_quality: 42,
+            ..Default::default()
+        };
         write_atomic(&path, &s.to_text()).unwrap();
         assert_eq!(Settings::load_from(&path).jpg_quality, 42);
         assert!(!path.with_extension("tmp").exists());
@@ -627,7 +729,10 @@ mod tests {
     fn default_save_folder_is_pictures_pixtack() {
         let d = Settings::default().save_dir();
         assert!(d.ends_with("Pixtack"), "{d:?}");
-        let custom = Settings { save_folder: r"D:\Shots ".into(), ..Default::default() };
+        let custom = Settings {
+            save_folder: r"D:\Shots ".into(),
+            ..Default::default()
+        };
         assert_eq!(custom.save_dir(), PathBuf::from(r"D:\Shots"));
     }
 }

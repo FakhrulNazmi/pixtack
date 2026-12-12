@@ -57,13 +57,26 @@ pub(super) struct Part<'a> {
 /// Also returns where each monitor ended up, and capture pixels per desktop unit.
 pub(super) fn join_monitors(parts: &[Part]) -> (Shot, Vec<Screen>, f32) {
     // macOS reports monitors in points; its images are pixels.
-    let ratio = parts.first().map_or(1.0, |p| p.width as f32 / p.units[2].max(1) as f32);
+    let ratio = parts
+        .first()
+        .map_or(1.0, |p| p.width as f32 / p.units[2].max(1) as f32);
     let left = parts.iter().map(|p| p.units[0]).min().unwrap_or(0);
     let top = parts.iter().map(|p| p.units[1]).min().unwrap_or(0);
-    let right = parts.iter().map(|p| p.units[0] + p.units[2]).max().unwrap_or(0);
-    let bottom = parts.iter().map(|p| p.units[1] + p.units[3]).max().unwrap_or(0);
+    let right = parts
+        .iter()
+        .map(|p| p.units[0] + p.units[2])
+        .max()
+        .unwrap_or(0);
+    let bottom = parts
+        .iter()
+        .map(|p| p.units[1] + p.units[3])
+        .max()
+        .unwrap_or(0);
     let to_px = |v: i32| (v as f32 * ratio).round() as i64;
-    let (width, height) = (to_px(right - left).max(1) as u32, to_px(bottom - top).max(1) as u32);
+    let (width, height) = (
+        to_px(right - left).max(1) as u32,
+        to_px(bottom - top).max(1) as u32,
+    );
 
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for _ in 0..width as usize * height as usize {
@@ -85,7 +98,15 @@ pub(super) fn join_monitors(parts: &[Part]) -> (Shot, Vec<Screen>, f32) {
             to_points: p.to_points,
         });
     }
-    (Shot { width, height, rgba }, screens, ratio)
+    (
+        Shot {
+            width,
+            height,
+            rgba,
+        },
+        screens,
+        ratio,
+    )
 }
 
 /// Grab every monitor (on macOS only the one under `at` / the mouse), plus the
@@ -134,15 +155,27 @@ pub(super) fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
             width: img.width(),
             height: img.height(),
             units: *units,
-            to_points: if cfg!(target_os = "macos") { 1.0 } else { 1.0 / scale },
+            to_points: if cfg!(target_os = "macos") {
+                1.0
+            } else {
+                1.0 / scale
+            },
         })
         .collect();
     let (shot, screens, ratio) = join_monitors(&parts);
     let unit = 1.0 / ratio;
     let left = screens.iter().map(|s| s.units[0]).min().unwrap_or(0);
     let top = screens.iter().map(|s| s.units[1]).min().unwrap_or(0);
-    let right = screens.iter().map(|s| s.units[0] + s.units[2]).max().unwrap_or(0);
-    let bottom = screens.iter().map(|s| s.units[1] + s.units[3]).max().unwrap_or(0);
+    let right = screens
+        .iter()
+        .map(|s| s.units[0] + s.units[2])
+        .max()
+        .unwrap_or(0);
+    let bottom = screens
+        .iter()
+        .map(|s| s.units[1] + s.units[3])
+        .max()
+        .unwrap_or(0);
     let (width, height) = (shot.width, shot.height);
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
 
@@ -162,8 +195,12 @@ pub(super) fn capture_screen(at: Option<(i32, i32)>) -> Result<Capture> {
                 (l, t, (r - l).max(0) as u32, (b - t).max(0) as u32)
             };
             #[cfg(not(windows))]
-            let (x, y, ww, wh): (i32, i32, u32, u32) =
-                (w.x().val()?, w.y().val()?, w.width().val()?, w.height().val()?);
+            let (x, y, ww, wh): (i32, i32, u32, u32) = (
+                w.x().val()?,
+                w.y().val()?,
+                w.width().val()?,
+                w.height().val()?,
+            );
             let r = Rect::from_min_size(
                 pos2((x - left) as f32 * ratio, (y - top) as f32 * ratio),
                 vec2(ww as f32 * ratio, wh as f32 * ratio),
@@ -215,7 +252,12 @@ mod windows_filter {
             // Cloaked: suspended Store apps, windows on other virtual desktops.
             let mut cloaked: u32 = 0;
             let size = std::mem::size_of::<u32>() as u32;
-            if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as _, &mut cloaked as *mut u32 as *mut _, size) == 0
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as _,
+                &mut cloaked as *mut u32 as *mut _,
+                size,
+            ) == 0
                 && cloaked != 0
             {
                 return Err("cloaked");
@@ -229,7 +271,13 @@ mod windows_filter {
             }
             let mut r: RECT = std::mem::zeroed();
             let size = std::mem::size_of::<RECT>() as u32;
-            if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as _, &mut r as *mut RECT as *mut _, size) != 0 {
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as _,
+                &mut r as *mut RECT as *mut _,
+                size,
+            ) != 0
+            {
                 return Err("no frame");
             }
             Ok((r.left, r.top, r.right, r.bottom))
@@ -317,7 +365,10 @@ pub fn run_edit(args: &[String]) -> Result<()> {
 
     // Paste the pinned image where the pin was.
     let (x0, y0) = (ox.max(0), oy.max(0));
-    let (x1, y1) = ((ox + img.width as i32).min(sw), (oy + img.height as i32).min(sh));
+    let (x1, y1) = (
+        (ox + img.width as i32).min(sw),
+        (oy + img.height as i32).min(sh),
+    );
     if x1 - x0 < 2 || y1 - y0 < 2 {
         return Err(anyhow!("the pin is not on a visible monitor"));
     }
@@ -327,7 +378,11 @@ pub fn run_edit(args: &[String]) -> Result<()> {
         let n = ((x1 - x0) * 4) as usize;
         cap.shot.rgba[dst..dst + n].copy_from_slice(&img.rgba[src..src + n]);
     }
-    run_with(cap, Some([x0 as f32, y0 as f32, x1 as f32, y1 as f32]), false)
+    run_with(
+        cap,
+        Some([x0 as f32, y0 as f32, x1 as f32, y1 as f32]),
+        false,
+    )
 }
 
 #[cfg(windows)]
@@ -467,8 +522,7 @@ pub(super) fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Re
                 hwnd.no_open_animation();
                 // It spans monitors; a scaling change must not resize it.
                 hwnd.keep_size_on_dpi_change();
-                editor.placement =
-                    Some(crate::win::Placement::new(hwnd, [ax, ay, aw, ah + 1]));
+                editor.placement = Some(crate::win::Placement::new(hwnd, [ax, ay, aw, ah + 1]));
             }
             editor.screens = cap.screens;
             editor.desktop = cap.desktop;

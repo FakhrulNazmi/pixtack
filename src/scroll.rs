@@ -50,7 +50,11 @@ impl Grid {
                 blank.push(cell.chunks_exact(4).all(|p| p == &cell[..4]));
             }
         }
-        Self { strips, hash, blank }
+        Self {
+            strips,
+            hash,
+            blank,
+        }
     }
 }
 
@@ -279,7 +283,10 @@ pub fn run(args: &[String]) -> Result<()> {
     let pin_at = if cfg!(target_os = "macos") {
         (job.area[0].round() as i32, job.area[1].round() as i32)
     } else {
-        (job.monitor.0 + job.px[0] as i32, job.monitor.1 + job.px[1] as i32)
+        (
+            job.monitor.0 + job.px[0] as i32,
+            job.monitor.1 + job.px[1] as i32,
+        )
     };
     let app_result = result.clone();
     eframe::run_native(
@@ -355,7 +362,11 @@ impl ScrollApp {
         let debug = std::env::var_os("PIXTACK_SCROLL_DEBUG").map(std::path::PathBuf::from);
         if let Some(dir) = &debug {
             self.frames += 1;
-            let shot = Shot { width: w as u32, height: h as u32, rgba: frame.clone() };
+            let shot = Shot {
+                width: w as u32,
+                height: h as u32,
+                rgba: frame.clone(),
+            };
             let _ = output::save_png(&shot, &dir.join(format!("frame_{:03}.png", self.frames)));
         }
         let step = self.stitcher.as_mut().map(|st| st.push(&frame));

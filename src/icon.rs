@@ -49,7 +49,10 @@ const SS: usize = 4;
 fn pin_coverage(size: u32, margin: f32) -> Vec<f32> {
     let n = size as usize;
     let scale = (size as f32 - 2.0 * margin) / 16.0;
-    let pts: Vec<(f32, f32)> = PIN.iter().map(|&(x, y)| (margin + x * scale, margin + y * scale)).collect();
+    let pts: Vec<(f32, f32)> = PIN
+        .iter()
+        .map(|&(x, y)| (margin + x * scale, margin + y * scale))
+        .collect();
     let weight = 1.0 / (SS * SS) as f32;
     let mut cov = vec![0f32; n * n];
     let mut xs = Vec::new();
@@ -116,7 +119,11 @@ pub fn app_rgba(size: u32) -> Vec<u8> {
 /// The icon for windows (taskbar, Alt+Tab).
 pub fn window_icon() -> egui::IconData {
     const N: u32 = 64;
-    egui::IconData { rgba: app_rgba(N), width: N, height: N }
+    egui::IconData {
+        rgba: app_rgba(N),
+        width: N,
+        height: N,
+    }
 }
 
 /// The pin alone, white on transparent, for tinting (the toolbar's Pin button).
@@ -128,7 +135,10 @@ pub fn pin_image(size: u32) -> egui::ColorImage {
             egui::Color32::from_rgba_premultiplied(a, a, a, a) // white, coverage = alpha
         })
         .collect();
-    egui::ColorImage { size: [size as usize; 2], pixels }
+    egui::ColorImage {
+        size: [size as usize; 2],
+        pixels,
+    }
 }
 
 #[cfg(test)]
@@ -179,8 +189,16 @@ mod tests {
             .to_rgba8();
         assert_eq!(img.dimensions(), (256, 256), "largest frame");
         let want = app_rgba(256);
-        let worst = img.as_raw().iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max();
-        assert!(worst <= Some(2), "assets/pixtack.ico is out of date: run write_app_icon");
+        let worst = img
+            .as_raw()
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        assert!(
+            worst <= Some(2),
+            "assets/pixtack.ico is out of date: run write_app_icon"
+        );
     }
 
     #[test]
@@ -189,13 +207,21 @@ mod tests {
         use image::codecs::ico::{IcoEncoder, IcoFrame};
         let frames: Vec<IcoFrame> = ICO_SIZES
             .iter()
-            .map(|&s| IcoFrame::as_png(&app_rgba(s), s, s, image::ExtendedColorType::Rgba8).unwrap())
+            .map(|&s| {
+                IcoFrame::as_png(&app_rgba(s), s, s, image::ExtendedColorType::Rgba8).unwrap()
+            })
             .collect();
         std::fs::create_dir_all("assets").unwrap();
         let file = std::fs::File::create(ICO).unwrap();
         IcoEncoder::new(file).encode_images(&frames).unwrap();
         // A PNG preview too, handy for the README or the Store listing.
-        image::save_buffer("assets/pixtack-256.png", &app_rgba(256), 256, 256, image::ExtendedColorType::Rgba8)
-            .unwrap();
+        image::save_buffer(
+            "assets/pixtack-256.png",
+            &app_rgba(256),
+            256,
+            256,
+            image::ExtendedColorType::Rgba8,
+        )
+        .unwrap();
     }
 }

@@ -84,12 +84,25 @@ pub fn save_png(shot: &Shot, path: &Path) -> Result<()> {
 
 /// Write PNG or JPG, chosen by the path's extension (JPG drops transparency).
 pub fn save_image(shot: &Shot, path: &Path, jpg_quality: u8) -> Result<()> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if ext == "jpg" || ext == "jpeg" {
-        let rgb: Vec<u8> = shot.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let rgb: Vec<u8> = shot
+            .rgba
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
         let (w, h) = (u16::try_from(shot.width)?, u16::try_from(shot.height)?);
         let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        jpeg_encoder::Encoder::new(file, jpg_quality).encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb)?;
+        jpeg_encoder::Encoder::new(file, jpg_quality).encode(
+            &rgb,
+            w,
+            h,
+            jpeg_encoder::ColorType::Rgb,
+        )?;
         Ok(())
     } else {
         save_png(shot, path)
@@ -122,8 +135,11 @@ pub fn save_dialog(shot: &Shot, settings: &Settings) -> Result<()> {
         Format::Png => [png, jpg],
         Format::Jpg => [jpg, png],
     };
-    let mut dialog = rfd::FileDialog::new()
-        .set_file_name(format!("Pixtack_{}.{}", timestamp(), settings.format.ext()));
+    let mut dialog = rfd::FileDialog::new().set_file_name(format!(
+        "Pixtack_{}.{}",
+        timestamp(),
+        settings.format.ext()
+    ));
     for (name, exts) in filters {
         dialog = dialog.add_filter(name, exts);
     }
@@ -154,8 +170,8 @@ pub fn save(shot: &Shot, settings: &Settings) -> Result<()> {
 
 pub fn load_png(path: &Path) -> Result<Shot> {
     let reader = std::io::BufReader::new(std::fs::File::open(path)?);
-    let img = image::DynamicImage::from_decoder(image::codecs::png::PngDecoder::new(reader)?)?
-        .to_rgba8();
+    let img =
+        image::DynamicImage::from_decoder(image::codecs::png::PngDecoder::new(reader)?)?.to_rgba8();
     Ok(Shot {
         width: img.width(),
         height: img.height(),
@@ -207,7 +223,11 @@ mod tests {
     #[test]
     fn saves_into_the_folder_as_png_or_jpg_without_overwriting() {
         let dir = std::env::temp_dir().join(format!("pixtack-save-test-{}", std::process::id()));
-        let shot = Shot { width: 4, height: 3, rgba: [200u8, 30, 30, 255].repeat(12) };
+        let shot = Shot {
+            width: 4,
+            height: 3,
+            rgba: [200u8, 30, 30, 255].repeat(12),
+        };
         let mut settings = Settings {
             save_folder: dir.display().to_string(),
             save_without_asking: true,
@@ -217,12 +237,19 @@ mod tests {
         let b = save_to_folder(&shot, &settings).unwrap();
         assert_ne!(a, b, "a second save in the same second gets its own name");
         assert_eq!(image::open(&a).unwrap().width(), 4);
-        assert!(a.file_name().unwrap().to_string_lossy().starts_with("Pixtack_"));
+        assert!(a
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Pixtack_"));
 
         settings.format = Format::Jpg;
         let j = save_to_folder(&shot, &settings).unwrap();
         assert_eq!(j.extension().unwrap(), "jpg");
-        assert_eq!(image::ImageFormat::from_path(&j).unwrap(), image::ImageFormat::Jpeg);
+        assert_eq!(
+            image::ImageFormat::from_path(&j).unwrap(),
+            image::ImageFormat::Jpeg
+        );
         let px = image::open(&j).unwrap().to_rgb8().get_pixel(1, 1).0;
         assert!(px[0] > 170 && px[1] < 60, "{px:?}");
         let _ = std::fs::remove_dir_all(dir);
@@ -238,7 +265,11 @@ mod tests {
             save_without_asking: true,
             ..Default::default()
         };
-        let shot = Shot { width: 2, height: 2, rgba: vec![0; 16] };
+        let shot = Shot {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 16],
+        };
         assert!(save_to_folder(&shot, &settings).is_err());
         let _ = std::fs::remove_file(file);
     }

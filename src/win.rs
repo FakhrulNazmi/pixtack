@@ -54,8 +54,12 @@ impl Hwnd {
             use windows_sys::Win32::Foundation::RECT;
             use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
             let mut r: RECT = std::mem::zeroed();
-            (GetWindowRect(self.0 as _, &mut r) != 0)
-                .then_some([r.left, r.top, r.right - r.left, r.bottom - r.top])
+            (GetWindowRect(self.0 as _, &mut r) != 0).then_some([
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+            ])
         }
         #[cfg(not(windows))]
         None
@@ -136,7 +140,11 @@ pub struct Placement {
 impl Placement {
     pub fn new(hwnd: Hwnd, rect: [i32; 4]) -> Self {
         hwnd.place(rect[0], rect[1], Some((rect[2], rect[3])));
-        Placement { hwnd, rect, checks: 0 }
+        Placement {
+            hwnd,
+            rect,
+            checks: 0,
+        }
     }
 
     /// Call each frame; puts the window back if it moved during the first frames.

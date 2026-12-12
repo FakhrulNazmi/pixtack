@@ -36,7 +36,8 @@ pub fn recognize(shot: &Shot) -> Result<OcrText> {
     use anyhow::anyhow;
     use windows::Media::Ocr::OcrEngine;
 
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| anyhow!(NO_LANGUAGE))?;
+    let engine =
+        OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| anyhow!(NO_LANGUAGE))?;
     let max = OcrEngine::MaxImageDimension()?.max(1000);
     let img = fit_for_ocr(shot, max);
 
@@ -142,7 +143,7 @@ fn strip_cuts(shot: &Shot, max: u32) -> Vec<(u32, u32)> {
     while shot.height - start > max {
         let lo = start + max * 3 / 4;
         let hi = start + max; // exclusive end of the strip
-        // Quietest row; on a tie take the lowest one, for the biggest strip.
+                              // Quietest row; on a tie take the lowest one, for the biggest strip.
         let cut = (lo..hi)
             .min_by_key(|&y| (row_busyness(shot, y), std::cmp::Reverse(y)))
             .unwrap_or(hi);
@@ -163,7 +164,11 @@ fn row_busyness(shot: &Shot, y: u32) -> u32 {
     for px in row.chunks_exact(4) {
         hist[(luma(px) / 8) as usize] += 1;
     }
-    let bg = hist.iter().enumerate().max_by_key(|(_, n)| **n).map_or(0, |(i, _)| i) as i32;
+    let bg = hist
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, n)| **n)
+        .map_or(0, |(i, _)| i) as i32;
     row.chunks_exact(4)
         .filter(|px| ((luma(px) / 8) as i32 - bg).abs() > 2)
         .count() as u32
@@ -233,7 +238,10 @@ mod tests {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!("skipping OCR check: {e}");
-                assert!(!AVAILABLE || e.to_string() == NO_LANGUAGE, "OCR failed: {e}");
+                assert!(
+                    !AVAILABLE || e.to_string() == NO_LANGUAGE,
+                    "OCR failed: {e}"
+                );
                 None
             }
         }
@@ -244,18 +252,36 @@ mod tests {
         for px in [14.0, 16.0, 32.0] {
             let mut shot = white(700, 160);
             draw(&mut shot, "Hello Pixtack 2026", 20.0, 20.0, px);
-            draw(&mut shot, "Copy text from screenshots", 20.0, 40.0 + px * 1.5, px);
-            let Some(r) = try_recognize(&shot) else { return };
+            draw(
+                &mut shot,
+                "Copy text from screenshots",
+                20.0,
+                40.0 + px * 1.5,
+                px,
+            );
+            let Some(r) = try_recognize(&shot) else {
+                return;
+            };
             println!("{px}px -> {:?}", r.text);
             assert_eq!(r.lines, 2, "{px}px: {:?}", r.text);
-            assert!(r.text.contains("Hello Pixtack 2026"), "{px}px: {:?}", r.text);
-            assert!(r.text.contains("Copy text from screenshots"), "{px}px: {:?}", r.text);
+            assert!(
+                r.text.contains("Hello Pixtack 2026"),
+                "{px}px: {:?}",
+                r.text
+            );
+            assert!(
+                r.text.contains("Copy text from screenshots"),
+                "{px}px: {:?}",
+                r.text
+            );
         }
     }
 
     #[test]
     fn blank_image_has_no_text() {
-        let Some(r) = try_recognize(&white(500, 300)) else { return };
+        let Some(r) = try_recognize(&white(500, 300)) else {
+            return;
+        };
         assert_eq!(r.lines, 0);
         assert_eq!(r.summary(), "No text found");
     }
@@ -265,21 +291,34 @@ mod tests {
         let (lines, gap) = (300, 40.0);
         let mut shot = white(500, (lines as f32 * gap) as u32 + 40);
         for i in 0..lines {
-            draw(&mut shot, &format!("Row {i} of the page"), 20.0, 20.0 + i as f32 * gap, 16.0);
+            draw(
+                &mut shot,
+                &format!("Row {i} of the page"),
+                20.0,
+                20.0 + i as f32 * gap,
+                16.0,
+            );
         }
         // 12,040 px is taller than the engine's limit (10,000 on Windows 11), so
         // this goes through at least one cut.
-        let Some(r) = try_recognize(&shot) else { return };
+        let Some(r) = try_recognize(&shot) else {
+            return;
+        };
         // This thin test font gets read as "Of" and "O" (for 0) at 16 px;
         // the test is about cutting, not accuracy, so ignore those.
         let norm = |s: &str| s.to_lowercase().replace('o', "0");
         let got: Vec<String> = r.text.lines().map(norm).collect();
-        let want: Vec<String> = (0..lines).map(|i| norm(&format!("Row {i} of the page"))).collect();
+        let want: Vec<String> = (0..lines)
+            .map(|i| norm(&format!("Row {i} of the page")))
+            .collect();
         let missing: Vec<&String> = want.iter().filter(|w| !got.contains(w)).collect();
         assert!(missing.len() <= 3, "missing {missing:?}");
         assert_eq!(r.lines, lines, "{got:?}");
         // In order: wherever two wanted lines are both found, they keep their order.
-        let pos: Vec<usize> = want.iter().filter_map(|w| got.iter().position(|g| g == w)).collect();
+        let pos: Vec<usize> = want
+            .iter()
+            .filter_map(|w| got.iter().position(|g| g == w))
+            .collect();
         assert!(pos.windows(2).all(|p| p[0] < p[1]));
     }
 
@@ -290,12 +329,23 @@ mod tests {
     fn ocr_screen() {
         let monitor = xcap::Monitor::all().unwrap().into_iter().next().unwrap();
         let img = monitor.capture_image().unwrap();
-        let shot = Shot { width: img.width(), height: img.height(), rgba: img.into_raw() };
+        let shot = Shot {
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        };
         recognize(&shot).unwrap(); // warm up the engine
         let t = std::time::Instant::now();
         let r = recognize(&shot).unwrap();
-        println!("{}x{}: {} lines in {:?}
-{}", shot.width, shot.height, r.lines, t.elapsed(), r.text);
+        println!(
+            "{}x{}: {} lines in {:?}
+{}",
+            shot.width,
+            shot.height,
+            r.lines,
+            t.elapsed(),
+            r.text
+        );
     }
 
     #[test]
@@ -337,7 +387,10 @@ mod tests {
 
     #[test]
     fn removes_spaces_between_cjk_only() {
-        assert_eq!(tidy_line(" 你 好 世 界 Hello world "), "你好世界 Hello world");
+        assert_eq!(
+            tidy_line(" 你 好 世 界 Hello world "),
+            "你好世界 Hello world"
+        );
         assert_eq!(tidy_line("これ は テスト 。"), "これはテスト。");
         assert_eq!(tidy_line("안녕 하세요"), "안녕 하세요");
         assert_eq!(tidy_line("Price 100 元"), "Price 100 元");

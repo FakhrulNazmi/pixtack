@@ -34,7 +34,11 @@ impl IdleTrim {
         if self.done {
             return;
         }
-        let wait = if self.trimmed_once { IDLE_SECS } else { FIRST_SECS };
+        let wait = if self.trimmed_once {
+            IDLE_SECS
+        } else {
+            FIRST_SECS
+        };
         let idle = now - self.last_input;
         if idle >= wait {
             self.done = true;
@@ -61,7 +65,11 @@ mod tests {
     use super::*;
 
     fn frame(trim: &mut IdleTrim, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
-        let input = egui::RawInput { time: Some(time), events, ..Default::default() };
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
         let _ = ctx.run(input, |ctx| trim.frame(ctx));
     }
 

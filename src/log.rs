@@ -47,7 +47,10 @@ pub fn write(msg: &str) {
         return; // tests never touch the real log
     }
     let role = ROLE.get().map_or("pixtack", String::as_str);
-    let _ = append(&path(), &format!("{} {role}[{}] {}", now(), std::process::id(), one_line(msg)));
+    let _ = append(
+        &path(),
+        &format!("{} {role}[{}] {}", now(), std::process::id(), one_line(msg)),
+    );
 }
 
 /// Log, and show a message box the user has to acknowledge.
@@ -69,7 +72,11 @@ pub fn alert_later(msg: String) {
 
 /// Message-box text has blank lines; keep each log entry on one line.
 fn one_line(msg: &str) -> String {
-    msg.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" | ")
+    msg.split('\n')
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 fn append(path: &Path, line: &str) -> std::io::Result<()> {
@@ -79,7 +86,10 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
         let _ = std::fs::rename(path, path.with_file_name("pixtack.old.log"));
     }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     // One write per line, so lines from different processes don't interleave.
     f.write_all(format!("{line}\n").as_bytes())
 }
@@ -155,7 +165,10 @@ mod tests {
     fn timestamps_look_like_dates() {
         let t = now();
         #[cfg(windows)]
-        assert!(t.len() == 19 && t.as_bytes()[4] == b'-' && t.as_bytes()[13] == b':', "{t}");
+        assert!(
+            t.len() == 19 && t.as_bytes()[4] == b'-' && t.as_bytes()[13] == b':',
+            "{t}"
+        );
         #[cfg(not(windows))]
         assert!(t.starts_with("t="));
     }
