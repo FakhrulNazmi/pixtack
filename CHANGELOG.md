@@ -4,7 +4,7 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 1.3.1
 
 - **Esc deselects first:** with shapes selected, Esc only deselects them; the next Esc
   cancels. No more losing a drawing when you just meant to deselect.
