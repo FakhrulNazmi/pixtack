@@ -4,7 +4,7 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 1.3.0
 
 - **Resize text:** a picked text has grips on its corners; drag one to make the text
   bigger or smaller (8 to 200 pt). The opposite corner stays where it is.
