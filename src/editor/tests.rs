@@ -1605,3 +1605,145 @@ fn reediting_text_is_one_undo_step() {
     };
     assert_eq!(text, "old");
 }
+
+/// Bounding box (x0, y0, x1, y1, inclusive) of the pixels in `area` that `ink` picks.
+fn ink_box(
+    shot: &Shot,
+    area: (u32, u32, u32, u32),
+    ink: impl Fn([u8; 4]) -> bool,
+) -> Option<(u32, u32, u32, u32)> {
+    let (ax0, ay0, ax1, ay1) = area;
+    let mut b: Option<(u32, u32, u32, u32)> = None;
+    for y in ay0..ay1 {
+        for x in ax0..ax1 {
+            if ink(pixel(shot, x, y)) {
+                b = Some(match b {
+                    None => (x, y, x, y),
+                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                });
+            }
+        }
+    }
+    b
+}
+
+#[test]
+fn resized_text_exports_at_the_size_shown_on_screen() {
+    let ctx = ctx();
+    let mut ed = editor();
+    let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+    ed.selection = Some(sel);
+    let text = |size| Mark::Text {
+        pos: pos2(10.0, 10.0),
+        text: "Hello".into(),
+        color: Color32::from_rgb(255, 0, 0),
+        size,
+        style: TextStyle::Plain,
+    };
+    ed.push_mark(text(20.0));
+    let red = |p: [u8; 4]| p[0] > 150 && p[1] < 120;
+    let small = ink_box(&ed.render(), (0, 0, 200, 100), red).expect("text exported");
+
+    // Double it by dragging its bottom-right grip, like a user would.
+    ed.pick(0);
+    let r = text_bounds(&ctx, pos2(10.0, 10.0), "Hello", 20.0, TextStyle::Plain);
+    ed.drag = ed.begin_drag(&ctx, sel, r.right_bottom() + vec2(4.0, 4.0));
+    ed.continue_drag(r.min + r.size() * 2.0, sel);
+    ed.end_drag();
+    let Mark::Text { size, .. } = ed.marks[0] else {
+        panic!()
+    };
+    assert!((size - 40.0).abs() < 0.01);
+
+    // The exported letters sit inside the box egui shows on screen, and fill most of it.
+    let (x0, y0, x1, y1) = ink_box(&ed.render(), (0, 0, 200, 100), red).expect("text exported");
+    let shown = text_rect(&ctx, pos2(10.0, 10.0), "Hello", 40.0).expand(2.0);
+    for (x, y) in [(x0, y0), (x1, y1)] {
+        assert!(
+            shown.contains(pos2(x as f32, y as f32)),
+            "ink at ({x}, {y}) outside {shown:?}"
+        );
+    }
+    let ink_w = (x1 - x0 + 1) as f32;
+    assert!(
+        ink_w > shown.width() * 0.8,
+        "ink {ink_w} wide, box {}",
+        shown.width()
+    );
+
+    // And it really is twice the size.
+    let ratio = ink_w / (small.2 - small.0 + 1) as f32;
+    assert!(
+        (1.85..=2.15).contains(&ratio),
+        "40 pt is {ratio}× as wide as 20 pt"
+    );
+}
+
+#[test]
+fn a_step_number_is_centered_in_its_circle_when_exported() {
+    let mut ed = editor();
+    ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+    for n in [1, 4, 8, 12] {
+        ed.marks.clear();
+        let dark = Color32::from_rgb(0, 0, 160);
+        ed.push_mark(Mark::Step {
+            pos: pos2(100.0, 50.0),
+            n,
+            color: dark,
+            size: 30.0,
+        });
+        let out = ed.render();
+        // Light pixels well inside the disc (the white ring is at the edge).
+        let digit = |x: u32, y: u32| {
+            let d = pos2(x as f32 + 0.5, y as f32 + 0.5).distance(pos2(100.0, 50.0));
+            d < 24.0 && pixel(&out, x, y)[0] > 160
+        };
+        let mut b: Option<(u32, u32, u32, u32)> = None;
+        for y in 20..80 {
+            for x in 70..130 {
+                if digit(x, y) {
+                    b = Some(match b {
+                        None => (x, y, x, y),
+                        Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                    });
+                }
+            }
+        }
+        let (x0, y0, x1, y1) = b.unwrap_or_else(|| panic!("number {n} drawn"));
+        let cx = (x0 + x1 + 1) as f32 / 2.0;
+        let cy = (y0 + y1 + 1) as f32 / 2.0;
+        assert!((cx - 100.0).abs() <= 2.0, "{n}: centre x {cx}");
+        assert!((cy - 50.0).abs() <= 2.0, "{n}: centre y {cy}");
+    }
+}
+
+#[test]
+fn duplicating_a_mosaic_pixelates_the_copy_too() {
+    let ctx = ctx();
+    let mut ed = checker_editor();
+    ed.push_mark(Mark::Effect {
+        a: pos2(20.0, 20.0),
+        b: pos2(60.0, 50.0),
+        kind: Effect::Mosaic,
+        strength: 10.0,
+    });
+    ed.rebuild_effects(&ctx);
+    ed.pick(0);
+    ed.duplicate_picked();
+    assert!(ed.effects_dirty, "the copy needs the pixels rebuilt");
+    ed.rebuild_effects(&ctx);
+
+    let Mark::Effect { a, b, .. } = ed.marks[1] else {
+        panic!("the copy is a mosaic")
+    };
+    assert_eq!((a, b), (pos2(36.0, 36.0), pos2(76.0, 66.0)));
+    let (orig, shot) = (&ed.original, ed.shot());
+    let same = |x0: u32, x1: u32, y0: u32, y1: u32| {
+        (y0..y1).all(|y| (x0..x1).all(|x| pixel(shot, x, y) == pixel(orig, x, y)))
+    };
+    assert!(
+        !same(62, 76, 52, 66),
+        "the part only the copy covers is pixelated"
+    );
+    assert!(same(100, 200, 0, 100), "nothing else changed");
+}
