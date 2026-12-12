@@ -255,6 +255,8 @@ enum Drag {
     MoveMark { index: usize, last: Pos2 },
     /// Dragging a grip of the picked rectangle / ellipse / mosaic / blur box.
     ResizeMark { index: usize, edges: Edges },
+    /// Dragging one end of the picked line / arrow (`b` end if true).
+    LineEnd { index: usize, b_end: bool },
     Resize(Edges),
     Move { start: Rect, from: Pos2 },
 }
@@ -2034,10 +2036,25 @@ impl Editor {
         grip_at(r, p).map(|e| (i, e))
     }
 
+    /// An end handle of the picked line / arrow under `p`: (index, is the `b` end).
+    fn line_end_at(&self, p: Pos2) -> Option<(usize, bool)> {
+        let i = self.picked?;
+        let Some(Mark::Line { a, b, .. }) = self.marks.get(i) else { return None };
+        let near = |q: &Pos2| q.distance(p) <= HANDLE_RADIUS + 4.0;
+        // The `b` end first: it was drawn last, and wins when the line is tiny.
+        [(b, true), (a, false)].into_iter().find(|(q, _)| near(q)).map(|(_, e)| (i, e))
+    }
+
     fn begin_drag(&mut self, ctx: &egui::Context, sel: Rect, o: Pos2) -> Drag {
-        if let Some((index, edges)) = self.mark_grip_at(o).filter(|_| self.tool != Tool::Eraser) {
-            self.snapshot();
-            return Drag::ResizeMark { index, edges };
+        if self.tool != Tool::Eraser {
+            if let Some((index, edges)) = self.mark_grip_at(o) {
+                self.snapshot();
+                return Drag::ResizeMark { index, edges };
+            }
+            if let Some((index, b_end)) = self.line_end_at(o) {
+                self.snapshot();
+                return Drag::LineEnd { index, b_end };
+            }
         }
         if let Some(e) = grip_at(sel, o) {
             return Drag::Resize(e);
@@ -2084,9 +2101,18 @@ impl Editor {
                 self.selection = Some(r);
             }
             Drag::ResizeMark { index, mut edges } => {
-                let p = p.clamp(sel.min, sel.max);
+                let mut p = p.clamp(sel.min, sel.max);
+                let shift = self.shift_down;
                 let Some(m) = self.marks.get_mut(index) else { return };
                 let Some(r) = mark_box(m) else { return };
+                // Shift on a corner grip: keep it a square / circle.
+                if shift && (edges.l || edges.r) && (edges.t || edges.b) {
+                    let anchor = pos2(
+                        if edges.l { r.max.x } else { r.min.x },
+                        if edges.t { r.max.y } else { r.min.y },
+                    );
+                    p = constrain(anchor, p, true, sel);
+                }
                 let r = resize_rect(r, &mut edges, p);
                 if let Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } = m {
                     (*a, *b) = (r.min, r.max);
@@ -2095,6 +2121,22 @@ impl Editor {
                     self.effects_dirty = true; // follow the mouse (throttled in update)
                 }
                 self.drag = Drag::ResizeMark { index, edges };
+            }
+            Drag::LineEnd { index, b_end } => {
+                let p = p.clamp(sel.min, sel.max);
+                let shift = self.shift_down;
+                if let Some(Mark::Line { a, b, mid, .. }) = self.marks.get_mut(index) {
+                    // Keep the bend: the middle dot keeps its offset from the midpoint.
+                    let bend = *mid - a.lerp(*b, 0.5);
+                    let other = if b_end { *a } else { *b };
+                    let p = if shift { constrain(other, p, false, sel) } else { p };
+                    if b_end {
+                        *b = p;
+                    } else {
+                        *a = p;
+                    }
+                    *mid = a.lerp(*b, 0.5) + bend;
+                }
             }
             Drag::Move { start, from } => {
                 let r = start.translate(p - from);
@@ -2143,8 +2185,10 @@ impl Editor {
     }
 
     fn end_drag(&mut self) {
-        if let Drag::MoveMark { index, .. } | Drag::ResizeMark { index, .. } | Drag::Bend(index) =
-            self.drag
+        if let Drag::MoveMark { index, .. }
+        | Drag::ResizeMark { index, .. }
+        | Drag::LineEnd { index, .. }
+        | Drag::Bend(index) = self.drag
         {
             self.drop_snapshot_if_unchanged();
             if matches!(self.marks.get(index), Some(Mark::Effect { .. })) {
@@ -2176,14 +2220,19 @@ impl Editor {
     fn cursor(&self, ctx: &egui::Context, sel: Rect, hover: Pos2) -> CursorIcon {
         match self.drag {
             Drag::Resize(e) | Drag::ResizeMark { edges: e, .. } => return edge_cursor(e),
-            Drag::Move { .. } | Drag::Bend(_) | Drag::MoveMark { .. } => {
+            Drag::Move { .. } | Drag::Bend(_) | Drag::MoveMark { .. } | Drag::LineEnd { .. } => {
                 return CursorIcon::Grabbing
             }
             Drag::Draw => return CursorIcon::Crosshair,
             Drag::None => {}
         }
-        if let Some((_, e)) = self.mark_grip_at(hover).filter(|_| self.tool != Tool::Eraser) {
-            return edge_cursor(e);
+        if self.tool != Tool::Eraser {
+            if let Some((_, e)) = self.mark_grip_at(hover) {
+                return edge_cursor(e);
+            }
+            if self.line_end_at(hover).is_some() {
+                return CursorIcon::Grab;
+            }
         }
         if let Some(e) = grip_at(sel, hover) {
             return edge_cursor(e);
@@ -2888,6 +2937,21 @@ impl Editor {
                     if matches!(self.marks[i], Mark::Effect { .. }) {
                         self.effects_dirty = true;
                     }
+                } else if let Some((i, r)) = picked
+                    .filter(|_| keys.resize && keys.arrows != Vec2::ZERO)
+                    .and_then(|i| mark_box(&self.marks[i]).map(|r| (i, r)))
+                {
+                    // A picked box: Ctrl + arrows resize it (its right / bottom edge).
+                    let px = if keys.big { 10.0 } else { 1.0 };
+                    let d = keys.arrows * (px / self.scale);
+                    let max = (r.max + d).max(r.min + vec2(1.0, 1.0) / self.scale);
+                    self.snapshot();
+                    if let Mark::Rect { a, b, .. } | Mark::Effect { a, b, .. } = &mut self.marks[i] {
+                        (*a, *b) = (r.min, max);
+                    }
+                    if matches!(self.marks[i], Mark::Effect { .. }) {
+                        self.effects_dirty = true;
+                    }
                 } else if let (Some(sel), true) = (self.selection, keys.arrows != Vec2::ZERO) {
                     // Arrow keys: move 1px (Shift: 10px). With Ctrl/Cmd: resize instead.
                     let px = if keys.big { 10.0 } else { 1.0 };
@@ -3104,7 +3168,9 @@ impl Editor {
                 // Dashed outline around the picked mark and the one under the mouse
                 // (while dragging a mark: around that one).
                 let dragged = match self.drag {
-                    Drag::MoveMark { index, .. } | Drag::ResizeMark { index, .. } => Some(index),
+                    Drag::MoveMark { index, .. }
+                    | Drag::ResizeMark { index, .. }
+                    | Drag::LineEnd { index, .. } => Some(index),
                     _ => None,
                 };
                 if self.editing && (matches!(self.drag, Drag::None) || dragged.is_some()) {
@@ -3164,6 +3230,15 @@ impl Editor {
                             let r = Rect::from_center_size(g, vec2(GRIP * 2.0, GRIP * 2.0));
                             painter.rect_filled(r, 0.0, ACCENT);
                             painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, Color32::WHITE));
+                        }
+                    }
+                    // End handles on the picked line / arrow, to drag its ends.
+                    let picked_line = self.picked.and_then(|i| self.marks.get(i));
+                    if let (Some(Mark::Line { a, b, .. }), true) =
+                        (picked_line, self.tool != Tool::Eraser)
+                    {
+                        for end in [*a, *b] {
+                            painter.circle(end, GRIP + 1.0, ACCENT, Stroke::new(1.0_f32, Color32::WHITE));
                         }
                     }
                 }
@@ -4600,6 +4675,106 @@ mod tests {
         ed.undo();
         ed.undo();
         assert!(ed.marks == original, "undo restores the size");
+    }
+
+    #[test]
+    fn shift_on_a_corner_grip_keeps_the_box_square() {
+        let ctx = ctx();
+        let mut ed = editor();
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        ed.push_mark(Mark::Rect {
+            a: pos2(20.0, 20.0),
+            b: pos2(60.0, 50.0),
+            color: Color32::RED,
+            width: 2.0,
+            ellipse: true,
+            filled: false,
+        });
+        ed.picked = Some(0);
+        ed.shift_down = true;
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(60.0, 50.0));
+        ed.continue_drag(pos2(100.0, 70.0), sel);
+        ed.end_drag();
+        let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*a, *b), (pos2(20.0, 20.0), pos2(100.0, 100.0)), "a circle, kept inside");
+    }
+
+    #[test]
+    fn ctrl_arrows_resize_the_picked_box_not_the_region() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        let sel = ed.selection.unwrap();
+        ed.push_mark(Mark::Rect {
+            a: pos2(150.0, 150.0),
+            b: pos2(200.0, 200.0),
+            color: Color32::RED,
+            width: 2.0,
+            ellipse: false,
+            filled: false,
+        });
+        ed.picked = Some(0);
+        let key = |key, shift| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers { ctrl: true, command: true, shift, ..Default::default() },
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            modifiers: egui::Modifiers { ctrl: true, command: true, ..Default::default() },
+            events: vec![key(Key::ArrowRight, false), key(Key::ArrowDown, false)],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| ed.frame(ctx));
+        let Mark::Rect { a, b, .. } = &ed.marks[0] else { panic!() };
+        let s = 1.0 / ed.scale;
+        assert_eq!((*a, *b), (pos2(150.0, 150.0), pos2(200.0 + s, 200.0 + s)));
+        assert_eq!(ed.selection, Some(sel), "the region stays");
+        ed.undo(); // both keys came in one frame: one undo step
+        let Mark::Rect { b, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!(*b, pos2(200.0, 200.0));
+    }
+
+    #[test]
+    fn picked_line_ends_drag_and_keep_the_bend() {
+        let ctx = ctx();
+        let mut ed = editor();
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        ed.push_mark(line(pos2(10.0, 50.0), pos2(110.0, 50.0)));
+        if let Mark::Line { mid, .. } = &mut ed.marks[0] {
+            *mid = pos2(60.0, 30.0); // bent 20 up
+        }
+        let original = ed.marks.clone();
+
+        // Not picked: pressing an end moves the whole line.
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(110.0, 50.0));
+        assert!(matches!(ed.drag, Drag::MoveMark { .. }));
+        ed.end_drag();
+
+        ed.picked = Some(0);
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(110.0, 50.0));
+        assert!(matches!(ed.drag, Drag::LineEnd { index: 0, b_end: true }));
+        ed.continue_drag(pos2(150.0, 90.0), sel);
+        ed.end_drag();
+        let Mark::Line { a, b, mid, .. } = &ed.marks[0] else { panic!() };
+        assert_eq!((*a, *b), (pos2(10.0, 50.0), pos2(150.0, 90.0)));
+        assert_eq!(*mid, pos2(80.0, 50.0), "same offset from the new midpoint");
+
+        // Shift: the end snaps to 45 degrees around the other end.
+        ed.shift_down = true;
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(10.0, 50.0));
+        assert!(matches!(ed.drag, Drag::LineEnd { b_end: false, .. }));
+        ed.continue_drag(pos2(60.0, 88.0), sel);
+        ed.end_drag();
+        let Mark::Line { a, .. } = &ed.marks[0] else { panic!() };
+        assert!((a.y - 90.0).abs() < 0.01, "horizontal from b: {a:?}");
+
+        ed.undo();
+        ed.undo();
+        assert!(ed.marks == original, "undo restores both ends");
     }
 
     #[test]
