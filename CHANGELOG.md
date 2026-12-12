@@ -4,6 +4,14 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- **Esc deselects first:** with shapes selected, Esc only deselects them; the next Esc
+  cancels. No more losing a drawing when you just meant to deselect.
+- **Bigger text from the slider:** the size slider and mouse wheel now reach 200 pt for
+  text, the same as dragging its corners (13 to 200 pt). Sizes up to 28 pt are unchanged.
+- **Docs:** the README and HOW-TO-TEST list the controls added in 1.2.0 and 1.3.0.
+
 ## 1.3.0
 
 - **Resize text:** a picked text has grips on its corners; drag one to make the text

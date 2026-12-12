@@ -14,8 +14,12 @@ use std::sync::{Arc, Mutex};
 const ACCENT: Color32 = Color32::from_rgb(0, 174, 255);
 const HANDLE_RADIUS: f32 = 6.0; // bend dot on lines/arrows
 const GRIP: f32 = 4.0; // half-size of the selection's resize squares
-const TEXT_MIN: f32 = 8.0; // text sizes reachable by dragging its corner grips
+// Text sizes: the size setting 1–12 gives 13–200 pt (see `text_size_for`),
+// and dragging a text's corner grips stays in the same range.
+const TEXT_MIN: f32 = 13.0;
 const TEXT_MAX: f32 = 200.0;
+/// Up to this setting text grows 3 pt per step (13–28 pt); above it, faster.
+const TEXT_KNEE: f32 = 6.0;
 // Tall-image mode margins (points): above the image, below it (bottom toolbar),
 // and on each side (icon column).
 const TALL_TOP: f32 = 16.0;
@@ -247,6 +251,28 @@ enum Mark {
         color: Color32,
         size: f32,
     },
+}
+
+/// Text size for the size setting `w` (1–12): 3 pt per step up to 28 pt,
+/// then growing by the same factor per step so 12 reaches `TEXT_MAX`.
+fn text_size_for(w: f32) -> f32 {
+    let knee = 10.0 + TEXT_KNEE * 3.0;
+    if w <= TEXT_KNEE {
+        10.0 + w * 3.0
+    } else {
+        knee * (TEXT_MAX / knee).powf((w - TEXT_KNEE) / (12.0 - TEXT_KNEE))
+    }
+}
+
+/// The size setting for text of `size` pt (inverse of `text_size_for`).
+fn width_for_text(size: f32) -> f32 {
+    let knee = 10.0 + TEXT_KNEE * 3.0;
+    let w = if size <= knee {
+        (size - 10.0) / 3.0
+    } else {
+        TEXT_KNEE + (12.0 - TEXT_KNEE) * (size / knee).ln() / (TEXT_MAX / knee).ln()
+    };
+    w.clamp(1.0, 12.0)
 }
 
 /// A step circle's radius for the size setting (1–12 → 10–32 pt).
@@ -1279,7 +1305,7 @@ impl Editor {
     }
 
     fn text_size(&self) -> f32 {
-        10.0 + self.width * 3.0
+        text_size_for(self.width)
     }
 
     fn finish(&mut self, ctx: &egui::Context, action: Option<Action>) {
@@ -1834,7 +1860,7 @@ impl Editor {
                 (width / 4.0, Color32::from_rgb(r, g, b))
             }
             Mark::Pen { width, color, .. } => (*width, *color),
-            Mark::Text { size, color, .. } => ((size - 10.0) / 3.0, *color), // inverse of text_size
+            Mark::Text { size, color, .. } => (width_for_text(*size), *color),
             Mark::Effect { kind, strength, .. } => {
                 let w = match kind {
                     Effect::Mosaic => (strength - 4.0) / 2.0,
@@ -1936,7 +1962,7 @@ impl Editor {
         {
             self.color = color;
             self.text_style = style;
-            self.width = ((size - 10.0) / 3.0).clamp(1.0, 12.0); // inverse of text_size
+            self.width = width_for_text(size);
             self.text_counter += 1;
             self.typing = Some(Typing {
                 pos,
@@ -3187,7 +3213,10 @@ impl Editor {
         } else if keys.esc && self.palette_open {
             self.close_palette();
         } else {
-            if keys.esc {
+            // Esc with shapes picked only unpicks them; the next Esc cancels.
+            if keys.esc && self.editing && !self.picks().is_empty() {
+                self.unpick();
+            } else if keys.esc {
                 return self.finish(ctx, None);
             }
             if self.editing {
@@ -5139,7 +5168,7 @@ mod tests {
         assert!((size - 40.0).abs() < 0.01, "size {size}");
         let big = bounds(&ed);
         assert!(big.min.distance(r.min) < 1.5, "top-left stays: {:?} vs {:?}", big.min, r.min);
-        assert_eq!(ed.width, 10.0, "the toolbar shows the new size");
+        assert!((ed.text_size() - 40.0).abs() < 0.01, "the toolbar shows the new size");
 
         // Top-left corner dragged in: shrinks toward the bottom-right corner.
         ed.drag = ed.begin_drag(&ctx, sel, big.left_top() - vec2(4.0, 4.0));
@@ -5323,6 +5352,52 @@ mod tests {
         assert_eq!(ed.picks(), [3, 4], "the copies are picked, ready to move");
         ed.undo();
         assert_eq!(ed.marks.len(), 3, "one undo removes all copies");
+    }
+
+    #[test]
+    fn text_sizes_cover_13_to_200_and_round_trip() {
+        assert_eq!(text_size_for(1.0), TEXT_MIN);
+        assert_eq!(text_size_for(3.0), 19.0, "small sizes are as before");
+        assert_eq!(text_size_for(TEXT_KNEE), 28.0);
+        assert!((text_size_for(12.0) - TEXT_MAX).abs() < 0.01);
+        let mut last = 0.0;
+        for k in 0..=110 {
+            let w = 1.0 + k as f32 * 0.1;
+            let size = text_size_for(w);
+            assert!(size > last, "grows steadily at {w}");
+            assert!((width_for_text(size) - w).abs() < 0.001, "round trip at {w}");
+            last = size;
+        }
+    }
+
+    #[test]
+    fn esc_unpicks_first_then_cancels() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        ed.push_mark(rect_at(150.0, 150.0));
+        ed.pick(0);
+        // Did this frame ask the window to close?
+        let esc = |ed: &mut Editor| -> bool {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events: vec![egui::Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| ed.frame(ctx));
+            out.viewport_output.values().any(|v| {
+                v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close))
+            })
+        };
+        assert!(!esc(&mut ed), "the first Esc doesn't close the editor");
+        assert!(ed.picks().is_empty(), "it unpicks");
+        assert_eq!(ed.marks.len(), 1, "and keeps the drawing");
+        assert!(esc(&mut ed), "the second Esc cancels");
     }
 
     #[test]

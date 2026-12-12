@@ -60,18 +60,23 @@ icon to see its name and shortcut.
 | Resize region | drag the white squares on its edges/corners |
 | Move region | **Move** tool (default), drag inside |
 | Nudge region | arrow keys = 1 px, Shift+arrows = 10 px |
-| Resize by pixel | Ctrl+arrows (Shift for 10 px) |
+| Resize region by pixel | Ctrl+arrows (Shift for 10 px). With a box selected, Ctrl+arrows resize the box instead |
 | Shapes | Shape (rectangle or ellipse, outline or filled: pick in the small bar under it) / Line / Arrow / Pen / Marker, drag inside the region |
+| Numbered steps | **Numbered steps** tool (circle with a 1): click to drop 1, 2, 3…; drag to place it exactly. A new step is one higher than the highest so far |
 | Squares, circles, straight lines | hold **Shift** while drawing a rectangle, ellipse, line or arrow (lines snap to 45°) |
 | Bend a line or arrow | drag the white dot in its middle |
+| Move one end of a line or arrow | select it, then drag the blue dot at that end (**Shift**: snap to 45°; a bend keeps its shape) |
+| Resize a shape or text | select it, then drag the blue squares: a rectangle, ellipse, mosaic or blur has them on its corners and edges, text on its corners (bigger or smaller text). **Shift** on a corner keeps a square or circle |
 | Move a mark | drag it (works with any tool; a dashed box shows what's under the mouse) |
 | Delete / nudge a mark | click it, then Delete (or Backspace) / arrow keys |
+| Select several marks | **Shift**+click marks, or **Shift**+drag a rectangle with the **Move** tool (selects what it touches); Ctrl+A selects all. Then drag, recolor, resize with the wheel, nudge or delete them together |
+| Duplicate | Ctrl+D copies the selected marks a little down and right (a copied step gets the next number) |
 | Edit existing text | **Text** tool, click the text |
 | Text | **Text** tool, click and type; Enter = new line, Esc or click away to finish |
 | Text style | the small bar under **Text**: plain, outlined, or on a box, so text stays readable on busy screenshots. Also changes the selected text |
 | Hide info | **Mosaic** or **Blur**, drag over the area (slider = strength) |
 | Erase | **Eraser**, then pick a mode in the small bar under it: **Brush** (dot icon: drag over things; the circle shows its size, wheel = size) or **Area** (rectangle icon: drag a rectangle; everything inside goes). Wipes drawings and parts of mosaic/blur, back to the original screenshot. Only affects what was drawn before it; undo brings it back |
-| Change size | mouse wheel (thickness, text size, eraser size, or mosaic/blur strength), also right after drawing |
+| Change size | mouse wheel (thickness, text size 13–200 pt, eraser size, or mosaic/blur strength), also right after drawing |
 | Resize / recolor a mark | the mark you just drew stays selected (blue dashed box); click any other mark to select it. Then the mouse wheel, size slider or color button change it. Click empty space to deselect |
 | Colors | click the color button: 10 ready colors in one click, your last 3 custom colors, and **Custom…** for any color |
 | Color picker while editing | hold **Alt** to show the magnifier, Alt+C to copy |
@@ -81,7 +86,7 @@ icon to see its name and shortcut.
 | Pin to screen | F3 |
 | Copy the text in it (OCR) | **Text** icon (corners around a T), or Ctrl+T |
 | Scrolling capture | **Scroll** icon (see below) |
-| Cancel | Esc or right-click |
+| Cancel | Esc or right-click. With marks selected, the first Esc only deselects them |
 
 Clicking the active tool again switches back to **Move**.
 

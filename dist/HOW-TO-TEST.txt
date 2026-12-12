@@ -20,6 +20,11 @@ TAKE A SCREENSHOT
   text, mosaic/blur (to hide private info), eraser (Brush or Area: wipe away
   what you drew, including part of a mosaic/blur).
   Mouse wheel = thicker/thinner.
+- Numbered steps: the tool with a "1" in a circle. Click to drop 1, 2, 3...
+- Click something you drew to select it. Drag the blue squares to resize a
+  box or text, or the blue dots to move a line's ends. Shift+click (or
+  Shift+drag a rectangle) selects several. Ctrl+A = select all,
+  Ctrl+D = duplicate, Delete = remove. Esc first deselects, then cancels.
 - The icons on the right: undo, redo, scrolling capture, pin, save,
   copy text, cancel, copy.
 - Enter = copy to clipboard (paste into Word, chat, email...)
