@@ -1,19 +1,55 @@
 # Pixtack
 
-Screenshot, mark up and pin images on top of your screen. Small, fast and free.
+Screenshot, mark up and pin images on top of your screen. Small, fast, free and open source.
+
+[![Latest release](https://img.shields.io/github/v/release/FakhrulNazmi/pixtack)](https://github.com/FakhrulNazmi/pixtack/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/FakhrulNazmi/pixtack/total)](https://github.com/FakhrulNazmi/pixtack/releases)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/github/license/FakhrulNazmi/pixtack)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
+
+<p align="center">
+  <img src="assets/demo.gif" alt="A settings page marked up step by step: email blurred, an arrow, a box, numbered steps 1 and 2" width="800">
+  <br><sub>Marked up with Pixtack: blur, arrow, box, numbered steps and an ellipse.</sub>
+</p>
 
 Press **F1**, drag over what you want, and it's ready to copy, save, or **pin**: a pin
 is the image in its own little always-on-top window, so you can keep a reference in
 view while you work.
 
-- **Capture** a region, a window or a whole screen, with a magnifier and color picker
-- **Mark it up**: rectangles, lines, arrows (straight or bent), pen, marker, text,
-  mosaic and blur to hide details, and an eraser
+- **Capture** a region, a window or a whole screen, on any monitor, with a magnifier
+  and color picker
+- **Mark it up**: rectangles, ellipses, lines, arrows (straight or bent), pen, marker,
+  text, **numbered steps** (1, 2, 3…), mosaic and blur to hide details, and an eraser
+- **Change it afterwards**: move, resize, recolor or duplicate anything you drew, one
+  shape or several at once
 - **Pin** it to the screen, zoom it, move it, edit it again later
 - **Scrolling capture** of long pages
 - **Copy the text** out of a screenshot (OCR, offline)
 - **Pin the clipboard**: an image, a color code as a swatch, or text as a note
-- One 5.9 MB exe: no installer, starts instantly, no account, nothing sent anywhere
+- A 2.8 MB download: one exe, no installer, starts instantly, no account, nothing sent
+  anywhere
+
+<!--
+  SCREENSHOTS go here, 2 or 3 of them (for example: marking up with steps and arrows,
+  a few pins on the desktop, the color picker). Save them in assets/, then add:
+  <p align="center">
+    <img src="assets/markup.png" alt="Marking up a screenshot" width="49%">
+    <img src="assets/pins.png" alt="Pins on the desktop" width="49%">
+  </p>
+-->
+
+## Why Pixtack
+
+- **Open source** (GPL-3.0-or-later): read the code, build it yourself, or change it.
+- **Private by design**: no account, no telemetry, no cloud. Even text recognition runs
+  on your PC with Windows' own OCR. Nothing you capture leaves your computer unless you
+  paste or save it somewhere.
+- **Tiny and quick**: a 2.8 MB download, about 17 MB of memory while it waits in the
+  background, and the capture overlay is up about 50 ms after you press F1.
+- **Pins stay useful**: zoom and move them, copy their text, or right-click → Edit to
+  reopen one in the editor and mark it up some more.
+- **What it doesn't do (yet)**: screen recording, GIFs and uploading to sharing sites.
+  If you need those, ShareX is a good open-source choice.
 
 ## Download
 

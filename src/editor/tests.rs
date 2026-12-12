@@ -1747,3 +1747,86 @@ fn duplicating_a_mosaic_pixelates_the_copy_too() {
     );
     assert!(same(100, 200, 0, 100), "nothing else changed");
 }
+
+/// Tool: the README's demo frames. Marks a screenshot up step by step through the real
+/// export code and saves each step as `frame_N.png`. Run with
+/// `PIXTACK_DEMO_BG=<screenshot.png> PIXTACK_DEMO_OUT=<folder> cargo test --bin pixtack write_readme_demo -- --ignored`
+#[test]
+#[ignore]
+fn write_readme_demo() {
+    let bg = std::env::var("PIXTACK_DEMO_BG").expect("set PIXTACK_DEMO_BG to a PNG");
+    let out =
+        std::path::PathBuf::from(std::env::var("PIXTACK_DEMO_OUT").expect("set PIXTACK_DEMO_OUT"));
+    let ctx = ctx();
+    let shot = output::load_png(std::path::Path::new(&bg)).unwrap();
+    let (w, h) = (shot.width as f32, shot.height as f32);
+    let mut ed = Editor::new(shot, Vec::new(), Arc::new(Mutex::new(None)));
+    ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h)));
+
+    let red = Color32::from_rgb(235, 45, 45);
+    let text = |pos, s: &str, style| Mark::Text {
+        pos,
+        text: s.into(),
+        color: red,
+        size: 22.0,
+        style,
+    };
+    let step = |pos, n| Mark::Step {
+        pos,
+        n,
+        color: red,
+        size: step_radius(5.0),
+    };
+    // Each inner list is one frame's new marks.
+    let frames: Vec<Vec<Mark>> = vec![
+        vec![],
+        vec![Mark::Effect {
+            a: pos2(278.0, 274.0),
+            b: pos2(560.0, 306.0),
+            kind: Effect::Blur,
+            strength: effect_strength(Effect::Blur, 8.0),
+        }],
+        vec![
+            text(pos2(742.0, 232.0), "Private, blurred", TextStyle::Plain),
+            Mark::Line {
+                a: pos2(760.0, 266.0),
+                b: pos2(708.0, 288.0),
+                mid: pos2(728.0, 272.0),
+                arrow: true,
+                color: red,
+                width: 4.0,
+            },
+        ],
+        vec![Mark::Rect {
+            a: pos2(626.0, 412.0),
+            b: pos2(706.0, 464.0),
+            color: red,
+            width: 4.0,
+            ellipse: false,
+            filled: false,
+        }],
+        vec![
+            step(pos2(744.0, 438.0), 1),
+            text(pos2(772.0, 424.0), "Turn on 2FA", TextStyle::Plain),
+        ],
+        vec![
+            Mark::Rect {
+                a: pos2(742.0, 482.0),
+                b: pos2(954.0, 556.0),
+                color: red,
+                width: 4.0,
+                ellipse: true,
+                filled: false,
+            },
+            step(pos2(976.0, 519.0), 2),
+        ],
+    ];
+    std::fs::create_dir_all(&out).unwrap();
+    for (i, marks) in frames.into_iter().enumerate() {
+        for m in marks {
+            ed.push_mark(m);
+        }
+        ed.rebuild_effects(&ctx);
+        output::save_png(&ed.render(), &out.join(format!("frame_{i}.png"))).unwrap();
+    }
+}

@@ -47,6 +47,7 @@ screen. A few ignored tests are tools rather than checks:
 |---|---|
 | `cargo test --bin pixtack list_windows -- --ignored --nocapture` | lists every window and whether hovering in capture mode would highlight it |
 | `cargo test --bin pixtack write_app_icon -- --ignored` | regenerates `assets/pixtack.ico` after changing the icon in `src/icon.rs` (a normal test fails if they differ) |
+| `PIXTACK_DEMO_BG=<shot.png> PIXTACK_DEMO_OUT=<folder> cargo test --bin pixtack write_readme_demo -- --ignored` | marks a screenshot up step by step with the real export code and saves each step as a PNG (the frames of `assets/demo.gif`) |
 
 Debugging scrolling capture: set `PIXTACK_SCROLL_DEBUG=<folder>` to save every frame, a
 log of the stitcher's decisions and the stitched result.
