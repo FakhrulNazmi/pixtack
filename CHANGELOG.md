@@ -4,6 +4,18 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- **Resize text:** a picked text has grips on its corners; drag one to make the text
+  bigger or smaller (8 to 200 pt). The opposite corner stays where it is.
+- **Numbered steps:** a new tool drops numbered circles, 1, 2, 3…, for "click here, then
+  here" instructions. Each one is a number higher than the highest so far.
+- **Pick several shapes:** Shift+click shapes, or Shift+drag a rectangle with the Move tool,
+  to pick several; Ctrl+A picks them all. Drag, recolor, resize with the wheel, nudge with
+  the arrow keys or delete them together.
+- **Duplicate:** Ctrl+D copies the picked shapes a little down and to the right. A copied
+  step gets the next number.
+
 ## 1.2.0
 
 - **Resize shapes:** a picked rectangle, ellipse, mosaic or blur has grips on its corners

@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 const ACCENT: Color32 = Color32::from_rgb(0, 174, 255);
 const HANDLE_RADIUS: f32 = 6.0; // bend dot on lines/arrows
 const GRIP: f32 = 4.0; // half-size of the selection's resize squares
+const TEXT_MIN: f32 = 8.0; // text sizes reachable by dragging its corner grips
+const TEXT_MAX: f32 = 200.0;
 // Tall-image mode margins (points): above the image, below it (bottom toolbar),
 // and on each side (icon column).
 const TALL_TOP: f32 = 16.0;
@@ -32,10 +34,11 @@ enum Tool {
     Text,
     Mosaic,
     Blur,
+    Step, // numbered circles: 1, 2, 3…
 }
 
 impl Tool {
-    const ALL: [Tool; 10] = [
+    const ALL: [Tool; 11] = [
         Tool::Select,
         Tool::Rect,
         Tool::Line,
@@ -46,6 +49,7 @@ impl Tool {
         Tool::Text,
         Tool::Mosaic,
         Tool::Blur,
+        Tool::Step,
     ];
 
     /// The name stored in `state.toml`.
@@ -61,6 +65,7 @@ impl Tool {
             Tool::Text => "Text",
             Tool::Mosaic => "Mosaic",
             Tool::Blur => "Blur",
+            Tool::Step => "Step",
         }
     }
 
@@ -235,6 +240,18 @@ enum Mark {
         a: Pos2,
         b: Pos2,
     },
+    /// A numbered step: a filled circle of radius `size` with `n` in it.
+    Step {
+        pos: Pos2,
+        n: u32,
+        color: Color32,
+        size: f32,
+    },
+}
+
+/// A step circle's radius for the size setting (1–12 → 10–32 pt).
+fn step_radius(width: f32) -> f32 {
+    8.0 + width * 2.0
 }
 
 /// Which sides of the selection a resize grip moves.
@@ -255,10 +272,15 @@ enum Drag {
     MoveMark { index: usize, last: Pos2 },
     /// Dragging a grip of the picked rectangle / ellipse / mosaic / blur box.
     ResizeMark { index: usize, edges: Edges },
+    /// Dragging a corner of the picked text: scales its font size, the
+    /// opposite corner (`anchor`) stays put. `start` is its area when grabbed.
+    ResizeText { index: usize, anchor: Pos2, start: Rect, start_size: f32, start_pos: Pos2 },
     /// Dragging one end of the picked line / arrow (`b` end if true).
     LineEnd { index: usize, b_end: bool },
     Resize(Edges),
     Move { start: Rect, from: Pos2 },
+    /// Shift+drag with the Move tool: pick every mark the rectangle touches.
+    PickArea { from: Pos2, to: Pos2 },
 }
 
 struct Typing {
@@ -286,6 +308,8 @@ struct Keys {
     delete: bool,
     shift: bool,
     alt: bool,
+    select_all: bool,
+    duplicate: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -911,6 +935,9 @@ struct Editor {
     future: Vec<Vec<Mark>>,
     /// The mark last clicked or moved (Delete removes it, arrow keys nudge it).
     picked: Option<usize>,
+    /// More picked marks besides `picked` (Shift+click, Shift+drag, Ctrl+A);
+    /// only counts while `picked` is set.
+    group: Vec<usize>,
     /// Time of the last size/colour change to the picked mark; changes within
     /// a short burst (wheel notches, slider drag) share one undo step.
     restyled_at: f64,
@@ -993,6 +1020,7 @@ impl Editor {
             history: Vec::new(),
             future: Vec::new(),
             picked: None,
+            group: Vec::new(),
             restyled_at: f64::NEG_INFINITY,
             current: None,
             drag: Drag::None,
@@ -1141,11 +1169,14 @@ impl Editor {
     /// Draw ellipses or rectangles from now on; also turns the picked shape (one undo step).
     fn set_shape(&mut self, ellipse: bool) {
         self.ellipse = ellipse;
-        let Some(i) = self.picked else { return };
-        if matches!(self.marks.get(i), Some(Mark::Rect { ellipse: e, .. }) if *e != ellipse) {
+        let picks = self.picks();
+        let change = |m: &Mark| matches!(m, Mark::Rect { ellipse: e, .. } if *e != ellipse);
+        if picks.iter().any(|&i| change(&self.marks[i])) {
             self.snapshot();
-            if let Some(Mark::Rect { ellipse: e, .. }) = self.marks.get_mut(i) {
-                *e = ellipse;
+            for i in picks {
+                if let Mark::Rect { ellipse: e, .. } = &mut self.marks[i] {
+                    *e = ellipse;
+                }
             }
         }
     }
@@ -1153,11 +1184,14 @@ impl Editor {
     /// Draw filled shapes or outlines from now on; also changes the picked shape (one undo step).
     fn set_fill(&mut self, filled: bool) {
         self.filled = filled;
-        let Some(i) = self.picked else { return };
-        if matches!(self.marks.get(i), Some(Mark::Rect { filled: f, .. }) if *f != filled) {
+        let picks = self.picks();
+        let change = |m: &Mark| matches!(m, Mark::Rect { filled: f, .. } if *f != filled);
+        if picks.iter().any(|&i| change(&self.marks[i])) {
             self.snapshot();
-            if let Some(Mark::Rect { filled: f, .. }) = self.marks.get_mut(i) {
-                *f = filled;
+            for i in picks {
+                if let Mark::Rect { filled: f, .. } = &mut self.marks[i] {
+                    *f = filled;
+                }
             }
         }
     }
@@ -1165,11 +1199,14 @@ impl Editor {
     /// Use `style` for new text, and for the picked text mark (one undo step).
     fn set_text_style(&mut self, style: TextStyle) {
         self.text_style = style;
-        let Some(i) = self.picked else { return };
-        if matches!(self.marks.get(i), Some(Mark::Text { style: s, .. }) if *s != style) {
+        let picks = self.picks();
+        let change = |m: &Mark| matches!(m, Mark::Text { style: s, .. } if *s != style);
+        if picks.iter().any(|&i| change(&self.marks[i])) {
             self.snapshot();
-            if let Some(Mark::Text { style: s, .. }) = self.marks.get_mut(i) {
-                *s = style;
+            for i in picks {
+                if let Mark::Text { style: s, .. } = &mut self.marks[i] {
+                    *s = style;
+                }
             }
         }
     }
@@ -1347,6 +1384,7 @@ impl Editor {
             }
             Some(Mark::Effect { kind, strength, .. }) => *strength = effect_strength(*kind, w),
             Some(Mark::Erase { width, .. }) => *width = w * ERASER_SCALE,
+            Some(Mark::Step { size, .. }) => *size = step_radius(w),
             _ => {}
         }
     }
@@ -1360,6 +1398,7 @@ impl Editor {
         let (diameter, label) = match self.tool {
             Tool::Text => (self.text_size(), format!("{:.0} pt", self.text_size())),
             Tool::Marker => (self.width * 4.0, format!("{:.1}", self.width)),
+            Tool::Step => (step_radius(self.width) * 2.0, format!("{:.1}", self.width)),
             Tool::Eraser => (self.width * ERASER_SCALE, format!("{:.1}", self.width)),
             Tool::Mosaic | Tool::Blur => (
                 self.width * 2.0 + 6.0,
@@ -1689,7 +1728,7 @@ impl Editor {
     }
 
     fn after_history_jump(&mut self) {
-        self.picked = None;
+        self.unpick();
         // Mosaic/blur live in the pixels, so rebuild them if there are any.
         let has_effect = |ms: &[Mark]| ms.iter().any(|m| matches!(m, Mark::Effect { .. }));
         if has_effect(&self.marks)
@@ -1701,16 +1740,90 @@ impl Editor {
     }
 
     fn delete_picked(&mut self) {
-        if let Some(i) = self.picked.take().filter(|&i| i < self.marks.len()) {
-            self.snapshot();
+        let picks = self.picks();
+        self.unpick();
+        if picks.is_empty() {
+            return;
+        }
+        self.snapshot();
+        for i in picks.into_iter().rev() {
             if matches!(self.marks.remove(i), Mark::Effect { .. }) {
                 self.effects_dirty = true;
             }
         }
     }
 
-    /// Pick mark `i` and load its size and colour into the toolbar.
+    /// All picked marks, in drawing order (none unless `picked` is set).
+    fn picks(&self) -> Vec<usize> {
+        let Some(p) = self.picked.filter(|&i| i < self.marks.len()) else { return Vec::new() };
+        let mut v: Vec<usize> =
+            self.group.iter().copied().filter(|&i| i < self.marks.len()).collect();
+        v.push(p);
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The picked mark when exactly one is picked (it gets resize grips).
+    fn single_pick(&self) -> Option<usize> {
+        let picks = self.picks();
+        (picks.len() == 1).then(|| picks[0])
+    }
+
+    fn unpick(&mut self) {
+        self.picked = None;
+        self.group.clear();
+    }
+
+    /// Shift+click: add mark `i` to the picks, or take it out if it's in.
+    fn toggle_pick(&mut self, i: usize) {
+        let mut picks = self.picks();
+        if let Some(k) = picks.iter().position(|&j| j == i) {
+            picks.remove(k);
+            self.unpick();
+            if let Some(last) = picks.pop() {
+                self.pick(last);
+                self.group = picks;
+            }
+        } else {
+            self.pick(i); // its size and colour go to the toolbar
+            self.group = picks;
+        }
+    }
+
+    /// Pick all of `marks` (the last one fills the toolbar), or none.
+    fn pick_all(&mut self, mut marks: Vec<usize>) {
+        self.unpick();
+        if let Some(last) = marks.pop() {
+            self.pick(last);
+            self.group = marks;
+        }
+    }
+
+    /// Ctrl+D: copies of the picked marks, a little down and right, picked instead.
+    fn duplicate_picked(&mut self) {
+        let picks = self.picks();
+        if picks.is_empty() {
+            return;
+        }
+        self.snapshot();
+        let start = self.marks.len();
+        let mut next = self.next_step();
+        for i in picks {
+            let mut m = self.marks[i].clone();
+            translate_mark(&mut m, vec2(16.0, 16.0));
+            if let Mark::Step { n, .. } = &mut m {
+                (*n, next) = (next, next + 1); // a copied step is the next step
+            }
+            self.effects_dirty |= matches!(m, Mark::Effect { .. });
+            self.marks.push(m);
+        }
+        self.pick_all((start..self.marks.len()).collect());
+    }
+
+    /// Pick mark `i` (only it) and load its size and colour into the toolbar.
     fn pick(&mut self, i: usize) {
+        self.group.clear();
         self.picked = Some(i);
         let Some(m) = self.marks.get(i) else { return };
         let (width, color) = match m {
@@ -1731,18 +1844,29 @@ impl Editor {
             }
             Mark::Erase { width, .. } => (width / ERASER_SCALE, self.color),
             Mark::EraseArea { .. } => (self.width, self.color),
+            Mark::Step { size, color, .. } => ((size - 8.0) / 2.0, *color), // inverse of step_radius
         };
         self.width = width.clamp(1.0, 12.0);
         self.color = color;
     }
 
-    /// Apply the toolbar's size and/or colour to the picked mark.
+    /// Apply the toolbar's size and/or colour to the picked marks.
     fn restyle_picked(&mut self, now: f64, size: bool, color: bool) {
-        let Some(i) = self.picked.filter(|&i| i < self.marks.len()) else { return };
+        let picks = self.picks();
+        if picks.is_empty() {
+            return;
+        }
         if now - self.restyled_at > 0.6 {
             self.snapshot();
         }
         self.restyled_at = now;
+        for i in picks {
+            self.restyle_mark(i, size, color);
+        }
+        self.drop_snapshot_if_unchanged();
+    }
+
+    fn restyle_mark(&mut self, i: usize, size: bool, color: bool) {
         let (w, c, text_size) = (self.width, self.color, self.text_size());
         let [r, g, b, _] = c.to_srgba_unmultiplied();
         match &mut self.marks[i] {
@@ -1783,8 +1907,15 @@ impl Editor {
                 }
             }
             Mark::EraseArea { .. } => {}
+            Mark::Step { size: st, color: mc, .. } => {
+                if size {
+                    *st = step_radius(w);
+                }
+                if color {
+                    *mc = c;
+                }
+            }
         }
-        self.drop_snapshot_if_unchanged();
     }
 
     /// Topmost mark under `p`, if any.
@@ -1815,7 +1946,7 @@ impl Editor {
                 reedit: true,
             });
         }
-        self.picked = None;
+        self.unpick();
     }
 
     // ---------- text ----------
@@ -1847,7 +1978,7 @@ impl Editor {
                 } else {
                     self.push_mark(mark);
                 }
-                self.picked = Some(self.marks.len() - 1);
+                self.pick(self.marks.len() - 1);
             }
         }
     }
@@ -2020,7 +2151,22 @@ impl Editor {
                 kind: Effect::Blur,
                 strength: effect_strength(Effect::Blur, width),
             },
+            Tool::Step => Mark::Step {
+                pos: p,
+                n: self.next_step(),
+                color,
+                size: step_radius(width),
+            },
         })
+    }
+
+    /// The number the next step circle gets: one more than the highest so far.
+    fn next_step(&self) -> u32 {
+        let top = self.marks.iter().filter_map(|m| match m {
+            Mark::Step { n, .. } => Some(*n),
+            _ => None,
+        });
+        top.max().unwrap_or(0) + 1
     }
 
     fn bend_handle_at(&self, p: Pos2) -> Option<usize> {
@@ -2031,18 +2177,39 @@ impl Editor {
 
     /// A resize grip of the picked box-shaped mark under `p`, if any.
     fn mark_grip_at(&self, p: Pos2) -> Option<(usize, Edges)> {
-        let i = self.picked?;
+        let i = self.single_pick()?;
         let r = self.marks.get(i).and_then(mark_box)?;
         grip_at(r, p).map(|e| (i, e))
     }
 
     /// An end handle of the picked line / arrow under `p`: (index, is the `b` end).
     fn line_end_at(&self, p: Pos2) -> Option<(usize, bool)> {
-        let i = self.picked?;
+        let i = self.single_pick()?;
         let Some(Mark::Line { a, b, .. }) = self.marks.get(i) else { return None };
         let near = |q: &Pos2| q.distance(p) <= HANDLE_RADIUS + 4.0;
         // The `b` end first: it was drawn last, and wins when the line is tiny.
         [(b, true), (a, false)].into_iter().find(|(q, _)| near(q)).map(|(_, e)| (i, e))
+    }
+
+    /// The picked text's area, if the picked mark is text.
+    fn picked_text_bounds(&self, ctx: &egui::Context) -> Option<(usize, Rect)> {
+        let i = self.single_pick()?;
+        match self.marks.get(i)? {
+            Mark::Text { pos, text, size, style, .. } => {
+                Some((i, text_bounds(ctx, *pos, text, *size, *style)))
+            }
+            _ => None,
+        }
+    }
+
+    /// A corner grip of the picked text under `p`: (index, its area, the opposite corner).
+    fn text_grip_at(&self, ctx: &egui::Context, p: Pos2) -> Option<(usize, Rect, Pos2)> {
+        let (i, r) = self.picked_text_bounds(ctx)?;
+        let near = |g: Pos2| (g.x - p.x).abs() <= GRIP + 4.0 && (g.y - p.y).abs() <= GRIP + 4.0;
+        // The grips are drawn just outside the text; the scaling uses its real corners.
+        let j = text_corners(r.expand(4.0)).into_iter().position(near)?;
+        let g = text_corners(r)[j];
+        Some((i, r, r.center() + (r.center() - g)))
     }
 
     fn begin_drag(&mut self, ctx: &egui::Context, sel: Rect, o: Pos2) -> Drag {
@@ -2050,6 +2217,13 @@ impl Editor {
             if let Some((index, edges)) = self.mark_grip_at(o) {
                 self.snapshot();
                 return Drag::ResizeMark { index, edges };
+            }
+            if let Some((index, start, anchor)) = self.text_grip_at(ctx, o) {
+                if let Some(Mark::Text { size, pos, .. }) = self.marks.get(index) {
+                    let (start_size, start_pos) = (*size, *pos);
+                    self.snapshot();
+                    return Drag::ResizeText { index, anchor, start, start_size, start_pos };
+                }
             }
             if let Some((index, b_end)) = self.line_end_at(o) {
                 self.snapshot();
@@ -2065,13 +2239,23 @@ impl Editor {
             self.snapshot();
             return Drag::Bend(i);
         }
-        // Pressing on an existing mark (with any other tool) moves it.
+        // Pressing on an existing mark (with any other tool) moves it, and the
+        // other picked marks with it. Shift adds it to the picks first.
         if let Some(i) = self.hit_mark(ctx, o).filter(|_| grab && sel.contains(o)) {
             self.snapshot();
-            self.pick(i);
+            if !self.picks().contains(&i) {
+                if self.shift_down {
+                    self.toggle_pick(i);
+                } else {
+                    self.pick(i);
+                }
+            }
             return Drag::MoveMark { index: i, last: o };
         }
-        self.picked = None;
+        if self.tool == Tool::Select && self.shift_down && sel.contains(o) {
+            return Drag::PickArea { from: o, to: o };
+        }
+        self.unpick();
         if self.tool == Tool::Select {
             return if sel.contains(o) {
                 Drag::Move {
@@ -2122,6 +2306,24 @@ impl Editor {
                 }
                 self.drag = Drag::ResizeMark { index, edges };
             }
+            Drag::ResizeText { index, anchor, start, start_size, start_pos } => {
+                let p = p.clamp(sel.min, sel.max);
+                // How far along the anchor → grabbed-corner diagonal the pointer is.
+                let corner = start.center() + (start.center() - anchor);
+                let diag = corner - anchor;
+                let k = (p - anchor).dot(diag) / diag.length_sq().max(1.0);
+                let size = (start_size * k).clamp(TEXT_MIN, TEXT_MAX);
+                let k = size / start_size;
+                let w = start.size() * k;
+                let min = pos2(
+                    if diag.x > 0.0 { anchor.x } else { anchor.x - w.x },
+                    if diag.y > 0.0 { anchor.y } else { anchor.y - w.y },
+                );
+                if let Some(Mark::Text { pos, size: ts, .. }) = self.marks.get_mut(index) {
+                    *ts = size;
+                    *pos = min + (start_pos - start.min) * k;
+                }
+            }
             Drag::LineEnd { index, b_end } => {
                 let p = p.clamp(sel.min, sel.max);
                 let shift = self.shift_down;
@@ -2149,13 +2351,22 @@ impl Editor {
             }
             Drag::MoveMark { index, last } => {
                 let p = p.clamp(sel.min, sel.max);
-                if let Some(m) = self.marks.get_mut(index) {
-                    translate_mark(m, p - last);
-                    if matches!(m, Mark::Effect { .. }) && p != last {
-                        self.effects_dirty = true; // follow the mouse (throttled in update)
+                let mut moving = self.picks();
+                if !moving.contains(&index) {
+                    moving = vec![index];
+                }
+                for i in moving {
+                    if let Some(m) = self.marks.get_mut(i) {
+                        translate_mark(m, p - last);
+                        if matches!(m, Mark::Effect { .. }) && p != last {
+                            self.effects_dirty = true; // follow the mouse (throttled in update)
+                        }
                     }
                 }
                 self.drag = Drag::MoveMark { index, last: p };
+            }
+            Drag::PickArea { from, .. } => {
+                self.drag = Drag::PickArea { from, to: p.clamp(sel.min, sel.max) };
             }
             Drag::Draw => {
                 let p = p.clamp(sel.min, sel.max);
@@ -2165,6 +2376,7 @@ impl Editor {
                         *b = if shift { constrain(*a, p, true, sel) } else { p };
                     }
                     Some(Mark::Effect { b, .. }) | Some(Mark::EraseArea { b, .. }) => *b = p,
+                    Some(Mark::Step { pos, .. }) => *pos = p, // dragged into place
                     Some(Mark::Line { a, b, mid, .. }) => {
                         let p = if shift { constrain(*a, p, false, sel) } else { p };
                         *b = p;
@@ -2184,14 +2396,33 @@ impl Editor {
         }
     }
 
+    /// End of a Shift+drag rectangle: add every mark it touches to the picks.
+    fn finish_pick_area(&mut self, ctx: &egui::Context) {
+        let Drag::PickArea { from, to } = self.drag else { return };
+        let area = Rect::from_two_pos(from, to);
+        let mut picks = self.picks();
+        for (i, m) in self.marks.iter().enumerate() {
+            if !is_erase(Some(m)) && mark_bounds(ctx, m).intersects(area) && !picks.contains(&i) {
+                picks.push(i);
+            }
+        }
+        self.pick_all(picks);
+        self.drag = Drag::None;
+    }
+
     fn end_drag(&mut self) {
+        if let Drag::ResizeText { index, .. } = self.drag {
+            self.pick(index); // show the new size in the toolbar
+        }
         if let Drag::MoveMark { index, .. }
         | Drag::ResizeMark { index, .. }
+        | Drag::ResizeText { index, .. }
         | Drag::LineEnd { index, .. }
         | Drag::Bend(index) = self.drag
         {
             self.drop_snapshot_if_unchanged();
-            if matches!(self.marks.get(index), Some(Mark::Effect { .. })) {
+            let moved = self.picks().into_iter().chain([index]);
+            if moved.into_iter().any(|i| matches!(self.marks.get(i), Some(Mark::Effect { .. }))) {
                 self.effects_dirty = true; // re-apply the mosaic/blur at its new spot
             }
         }
@@ -2210,7 +2441,10 @@ impl Editor {
                     // An eraser stroke can't be seen, so don't select it.
                     let pickable = !is_erase(Some(&m));
                     self.push_mark(m);
-                    self.picked = pickable.then(|| self.marks.len() - 1);
+                    self.unpick();
+                    if pickable {
+                        self.pick(self.marks.len() - 1);
+                    }
                 }
             }
         }
@@ -2220,15 +2454,19 @@ impl Editor {
     fn cursor(&self, ctx: &egui::Context, sel: Rect, hover: Pos2) -> CursorIcon {
         match self.drag {
             Drag::Resize(e) | Drag::ResizeMark { edges: e, .. } => return edge_cursor(e),
+            Drag::ResizeText { anchor, start, .. } => return corner_cursor(start, anchor),
             Drag::Move { .. } | Drag::Bend(_) | Drag::MoveMark { .. } | Drag::LineEnd { .. } => {
                 return CursorIcon::Grabbing
             }
-            Drag::Draw => return CursorIcon::Crosshair,
+            Drag::Draw | Drag::PickArea { .. } => return CursorIcon::Crosshair,
             Drag::None => {}
         }
         if self.tool != Tool::Eraser {
             if let Some((_, e)) = self.mark_grip_at(hover) {
                 return edge_cursor(e);
+            }
+            if let Some((_, r, anchor)) = self.text_grip_at(ctx, hover) {
+                return corner_cursor(r, anchor);
             }
             if self.line_end_at(hover).is_some() {
                 return CursorIcon::Grab;
@@ -2399,6 +2637,20 @@ impl Editor {
                         );
                     }
                 }
+                Mark::Step { pos, n, color, size } => {
+                    let [x, y] = to_px(*pos);
+                    let r = size * s;
+                    raster::fill_ellipse(&mut out, x - r, y - r, x + r, y + r, color.to_srgba_unmultiplied());
+                    let ring = Rect::from_center_size(*pos, Vec2::splat(size * 2.0));
+                    let pts: Vec<[f32; 2]> = ellipse_points(ring).into_iter().map(to_px).collect();
+                    raster::stroke_polyline(&mut out, &pts, step_ring(*size) * s, [255; 4]);
+                    if let Some(font) = &font {
+                        let (text, px) = (n.to_string(), step_font(*size) * s);
+                        let (w, h) = raster::text_size(font, &text, px);
+                        let c = contrast(*color).to_srgba_unmultiplied();
+                        raster::draw_text(&mut out, font, &text, x - w / 2.0, y - h / 2.0, px, c);
+                    }
+                }
                 Mark::Effect { .. } => {} // already baked into self.shot
                 Mark::Erase { points, width } => {
                     let pts: Vec<[f32; 2]> = points.iter().copied().map(to_px).collect();
@@ -2484,6 +2736,21 @@ fn grip_at(sel: Rect, p: Pos2) -> Option<Edges> {
         .map(|(_, e)| e)
 }
 
+/// The 4 corners of a text's area (text resizes from its corners only).
+fn text_corners(r: Rect) -> [Pos2; 4] {
+    [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]
+}
+
+/// Diagonal resize cursor for the corner of `r` opposite `anchor`.
+fn corner_cursor(r: Rect, anchor: Pos2) -> CursorIcon {
+    let d = r.center() - anchor;
+    if (d.x > 0.0) == (d.y > 0.0) {
+        CursorIcon::ResizeNwSe
+    } else {
+        CursorIcon::ResizeNeSw
+    }
+}
+
 fn edge_cursor(e: Edges) -> CursorIcon {
     match (e.l || e.r, e.t || e.b) {
         (true, true) if (e.l && e.t) || (e.r && e.b) => CursorIcon::ResizeNwSe,
@@ -2565,7 +2832,7 @@ fn translate_mark(m: &mut Mark, d: Vec2) {
         Mark::Pen { points, .. } | Mark::Erase { points, .. } => {
             points.iter_mut().for_each(|p| *p += d)
         }
-        Mark::Text { pos, .. } => *pos += d,
+        Mark::Text { pos, .. } | Mark::Step { pos, .. } => *pos += d,
     }
 }
 
@@ -2638,6 +2905,7 @@ fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
             text_bounds(ctx, *pos, text, *size, *style).expand(3.0).contains(p)
         }
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
+        Mark::Step { pos, size, .. } => pos.distance(p) <= size + SLACK,
         Mark::Erase { .. } | Mark::EraseArea { .. } => false, // invisible: can't be grabbed
     }
 }
@@ -2691,7 +2959,16 @@ fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b),
         Mark::Erase { points, width } => around(points, *width),
         Mark::EraseArea { a, b } => Rect::from_two_pos(*a, *b),
+        Mark::Step { pos, size, .. } => Rect::from_center_size(*pos, Vec2::splat(size * 2.0)),
     }
+}
+
+/// A step circle's white ring and its number's font size, for radius `size`.
+fn step_ring(size: f32) -> f32 {
+    (size * 0.12).max(1.5)
+}
+fn step_font(size: f32) -> f32 {
+    size * 1.15
 }
 
 fn is_erase(m: Option<&Mark>) -> bool {
@@ -2703,6 +2980,11 @@ type Underlay = (egui::TextureId, Rect);
 
 fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
     match mark {
+        Mark::Step { pos, n, color, size } => {
+            p.circle(*pos, *size, *color, Stroke::new(step_ring(*size), Color32::WHITE));
+            let font = FontId::proportional(step_font(*size));
+            p.text(*pos, Align2::CENTER_CENTER, n.to_string(), font, contrast(*color));
+        }
         Mark::Erase { points, width } => {
             p.add(erase_mesh(points, width / 2.0, under));
         }
@@ -2868,6 +3150,8 @@ impl Editor {
                 delete: i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
                 shift: i.modifiers.shift,
                 alt: i.modifiers.alt,
+                select_all: cmd && i.key_pressed(Key::A),
+                duplicate: cmd && i.key_pressed(Key::D),
             }
         });
 
@@ -2928,14 +3212,24 @@ impl Editor {
                 if keys.delete {
                     self.delete_picked();
                 }
-                let picked = self.picked.filter(|&i| i < self.marks.len());
-                if let (Some(i), true, false) = (picked, keys.arrows != Vec2::ZERO, keys.resize) {
-                    // A picked mark: arrow keys nudge it instead of the region.
+                if keys.select_all {
+                    let all = (0..self.marks.len()).filter(|&i| !is_erase(self.marks.get(i)));
+                    self.pick_all(all.collect());
+                }
+                if keys.duplicate {
+                    self.duplicate_picked();
+                }
+                let picks = self.picks();
+                let picked = self.single_pick();
+                if let (false, true, false) = (picks.is_empty(), keys.arrows != Vec2::ZERO, keys.resize) {
+                    // Picked marks: arrow keys nudge them instead of the region.
                     let px = if keys.big { 10.0 } else { 1.0 };
                     self.snapshot();
-                    translate_mark(&mut self.marks[i], keys.arrows * (px / self.scale));
-                    if matches!(self.marks[i], Mark::Effect { .. }) {
-                        self.effects_dirty = true;
+                    for i in picks {
+                        translate_mark(&mut self.marks[i], keys.arrows * (px / self.scale));
+                        if matches!(self.marks[i], Mark::Effect { .. }) {
+                            self.effects_dirty = true;
+                        }
                     }
                 } else if let Some((i, r)) = picked
                     .filter(|_| keys.resize && keys.arrows != Vec2::ZERO)
@@ -3091,6 +3385,7 @@ impl Editor {
                         }
                     }
                     if resp.drag_stopped() {
+                        self.finish_pick_area(ctx);
                         self.end_drag();
                     }
                     if resp.clicked() {
@@ -3111,8 +3406,16 @@ impl Editor {
                             }
                         } else {
                             match at.and_then(|p| self.hit_mark(ctx, p)) {
+                                Some(i) if self.shift_down => self.toggle_pick(i),
                                 Some(i) => self.pick(i),
-                                None => self.picked = None,
+                                None if self.shift_down => {} // keep the picks
+                                None => match (self.tool, at.and_then(|p| self.new_mark(p))) {
+                                    (Tool::Step, Some(m)) => {
+                                        self.push_mark(m);
+                                        self.pick(self.marks.len() - 1);
+                                    }
+                                    _ => self.unpick(),
+                                },
                             }
                         }
                     }
@@ -3170,6 +3473,7 @@ impl Editor {
                 let dragged = match self.drag {
                     Drag::MoveMark { index, .. }
                     | Drag::ResizeMark { index, .. }
+                    | Drag::ResizeText { index, .. }
                     | Drag::LineEnd { index, .. } => Some(index),
                     _ => None,
                 };
@@ -3180,10 +3484,11 @@ impl Editor {
                             .filter(|h| sel.contains(*h))
                             .and_then(|h| self.hit_mark(ctx, h)),
                     };
-                    for (i, color) in [
-                        (dragged.or(self.picked), ACCENT),
-                        (hovered, Color32::from_white_alpha(200)),
-                    ] {
+                    let mut outlined: Vec<(Option<usize>, Color32)> =
+                        self.picks().into_iter().map(|i| (Some(i), ACCENT)).collect();
+                    outlined.push((dragged, ACCENT));
+                    outlined.push((hovered, Color32::from_white_alpha(200)));
+                    for (i, color) in outlined {
                         if let Some(m) = i.and_then(|i| self.marks.get(i)) {
                             let r = mark_bounds(ctx, m).expand(4.0);
                             let pts = [
@@ -3201,6 +3506,12 @@ impl Editor {
                             ));
                         }
                     }
+                }
+
+                if let Drag::PickArea { from, to } = self.drag {
+                    let r = Rect::from_two_pos(from, to);
+                    clipped.rect_filled(r, 0.0, ACCENT.gamma_multiply(0.15));
+                    clipped.rect_stroke(r, 0.0, Stroke::new(1.0_f32, ACCENT));
                 }
 
                 // On-screen-only helpers: bend dots, border, resize grips, size label.
@@ -3224,7 +3535,7 @@ impl Editor {
                         painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, ACCENT));
                     }
                     // Grips on the picked box, to resize it.
-                    let picked_box = self.picked.and_then(|i| self.marks.get(i)).and_then(mark_box);
+                    let picked_box = self.single_pick().and_then(|i| mark_box(&self.marks[i]));
                     if let (Some(b), true) = (picked_box, self.tool != Tool::Eraser) {
                         for (g, _) in grips(b) {
                             let r = Rect::from_center_size(g, vec2(GRIP * 2.0, GRIP * 2.0));
@@ -3232,8 +3543,18 @@ impl Editor {
                             painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, Color32::WHITE));
                         }
                     }
+                    // Corner grips on the picked text, to change its size.
+                    if let (Some((_, r)), true) =
+                        (self.picked_text_bounds(ctx), self.tool != Tool::Eraser)
+                    {
+                        for g in text_corners(r.expand(4.0)) {
+                            let r = Rect::from_center_size(g, vec2(GRIP * 2.0, GRIP * 2.0));
+                            painter.rect_filled(r, 0.0, ACCENT);
+                            painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, Color32::WHITE));
+                        }
+                    }
                     // End handles on the picked line / arrow, to drag its ends.
-                    let picked_line = self.picked.and_then(|i| self.marks.get(i));
+                    let picked_line = self.single_pick().and_then(|i| self.marks.get(i));
                     if let (Some(Mark::Line { a, b, .. }), true) =
                         (picked_line, self.tool != Tool::Eraser)
                     {
@@ -3332,7 +3653,11 @@ impl Editor {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             for (t, icon, tip) in [
-                                (Tool::Select, Icon::Move, "Move: drag the region"),
+                                (
+                                    Tool::Select,
+                                    Icon::Move,
+                                    "Move: drag the region. Shift+drag or Shift+click to pick                                      several shapes, Ctrl+A picks all, Ctrl+D duplicates",
+                                ),
                                 (
                                     Tool::Rect,
                                     if self.ellipse { Icon::Ellipse } else { Icon::Rect },
@@ -3352,6 +3677,7 @@ impl Editor {
                                 (Tool::Text, Icon::Text, "Text: click to type"),
                                 (Tool::Mosaic, Icon::Mosaic, "Mosaic: pixelate an area"),
                                 (Tool::Blur, Icon::Blur, "Blur an area"),
+                                (Tool::Step, Icon::Step, "Numbered steps: click to add 1, 2, 3…"),
                             ] {
                                 let resp = icon_toggle(ui, icon, tip, self.tool == t);
                                 if t == Tool::Eraser {
@@ -3434,9 +3760,8 @@ impl Editor {
             }
 
             // ---- shapes: under the Shape button, with that tool or a shape picked ----
-            let picked_shape = self
-                .picked
-                .is_some_and(|i| matches!(self.marks.get(i), Some(Mark::Rect { .. })));
+            let picked_shape =
+                self.picks().into_iter().any(|i| matches!(self.marks[i], Mark::Rect { .. }));
             if let (true, Some(btn)) = (self.tool == Tool::Rect || picked_shape, shape_btn) {
                 let bar = bar.response.rect;
                 let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
@@ -3473,9 +3798,8 @@ impl Editor {
             }
 
             // ---- text styles: under the Text button, with the Text tool or a text picked ----
-            let picked_text = self
-                .picked
-                .is_some_and(|i| matches!(self.marks.get(i), Some(Mark::Text { .. })));
+            let picked_text =
+                self.picks().into_iter().any(|i| matches!(self.marks[i], Mark::Text { .. }));
             if let (true, Some(btn)) = (self.tool == Tool::Text || picked_text, text_btn) {
                 let bar = bar.response.rect;
                 let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
@@ -3613,6 +3937,7 @@ enum Icon {
     TextBox,
     Mosaic,
     Blur,
+    Step,
     Undo,
     Redo,
     Scroll,
@@ -3771,6 +4096,10 @@ fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
         }
         Icon::Text => {
             p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(19.0), s.color);
+        }
+        Icon::Step => {
+            p.circle_filled(c, 9.0, s.color);
+            p.text(c, Align2::CENTER_CENTER, "1", FontId::proportional(13.0), contrast(s.color));
         }
         Icon::TextPlain => {
             p.text(c, Align2::CENTER_CENTER, "A", FontId::proportional(18.0), s.color);
@@ -4775,6 +5104,225 @@ mod tests {
         ed.undo();
         ed.undo();
         assert!(ed.marks == original, "undo restores both ends");
+    }
+
+    #[test]
+    fn dragging_a_text_corner_scales_it_and_keeps_the_opposite_corner() {
+        let ctx = ctx();
+        let mut ed = editor();
+        drive(&mut ed, &ctx, vec![]); // fonts
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        ed.selection = Some(sel);
+        ed.push_mark(Mark::Text {
+            pos: pos2(100.0, 100.0),
+            text: "Hello".into(),
+            color: Color32::RED,
+            size: 20.0,
+            style: TextStyle::Box,
+        });
+        let original = ed.marks.clone();
+        let bounds = |ed: &Editor| match &ed.marks[0] {
+            Mark::Text { pos, text, size, style, .. } => text_bounds(&ctx, *pos, text, *size, *style),
+            _ => panic!(),
+        };
+        let r = bounds(&ed);
+        assert!(ed.text_grip_at(&ctx, r.right_bottom()).is_none(), "no grips until picked");
+        ed.picked = Some(0);
+
+        // Bottom-right corner (its grip sits 4 points outside), dragged to double the size.
+        let grip = r.right_bottom() + vec2(4.0, 4.0);
+        ed.drag = ed.begin_drag(&ctx, sel, grip);
+        assert!(matches!(ed.drag, Drag::ResizeText { index: 0, .. }));
+        ed.continue_drag(r.min + r.size() * 2.0, sel);
+        ed.end_drag();
+        let Mark::Text { size, .. } = &ed.marks[0] else { panic!() };
+        assert!((size - 40.0).abs() < 0.01, "size {size}");
+        let big = bounds(&ed);
+        assert!(big.min.distance(r.min) < 1.5, "top-left stays: {:?} vs {:?}", big.min, r.min);
+        assert_eq!(ed.width, 10.0, "the toolbar shows the new size");
+
+        // Top-left corner dragged in: shrinks toward the bottom-right corner.
+        ed.drag = ed.begin_drag(&ctx, sel, big.left_top() - vec2(4.0, 4.0));
+        assert!(matches!(ed.drag, Drag::ResizeText { .. }));
+        ed.continue_drag(big.min + big.size() * 0.5, sel);
+        ed.end_drag();
+        let Mark::Text { size, .. } = &ed.marks[0] else { panic!() };
+        assert!((size - 20.0).abs() < 0.01, "size {size}");
+        let small = bounds(&ed);
+        assert!(small.max.distance(big.max) < 1.5, "bottom-right stays");
+
+        ed.undo();
+        ed.undo();
+        assert!(ed.marks == original, "undo restores the size");
+    }
+
+    fn rect_at(x: f32, y: f32) -> Mark {
+        Mark::Rect {
+            a: pos2(x, y),
+            b: pos2(x + 20.0, y + 20.0),
+            color: Color32::RED,
+            width: 2.0,
+            ellipse: false,
+            filled: false,
+        }
+    }
+
+    #[test]
+    fn step_tool_clicks_drop_numbered_circles_that_export() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        ed.tool = Tool::Step;
+        ed.color = Color32::from_rgb(0, 0, 255);
+        click_at(&mut ed, &ctx, pos2(150.0, 150.0));
+        click_at(&mut ed, &ctx, pos2(250.0, 150.0));
+        let numbers: Vec<u32> = ed
+            .marks
+            .iter()
+            .map(|m| match m {
+                Mark::Step { n, .. } => *n,
+                _ => panic!("not a step"),
+            })
+            .collect();
+        assert_eq!(numbers, [1, 2]);
+        assert_eq!(ed.picked, Some(1), "the new step is picked");
+
+        // Clicking a step picks it instead of adding one.
+        click_at(&mut ed, &ctx, pos2(152.0, 150.0));
+        assert_eq!((ed.marks.len(), ed.picked), (2, Some(0)));
+
+        // Deleting step 1 doesn't reuse a number: the next one is 3.
+        ed.delete_picked();
+        click_at(&mut ed, &ctx, pos2(350.0, 250.0));
+        assert!(matches!(ed.marks.last(), Some(Mark::Step { n: 3, .. })));
+
+        // Exported: a blue disc with a white ring and a light number.
+        let mut ed = editor();
+        ed.selection = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)));
+        let blue = Color32::from_rgb(0, 0, 255);
+        ed.push_mark(Mark::Step { pos: pos2(100.0, 50.0), n: 1, color: blue, size: 20.0 });
+        let out = ed.render();
+        assert_eq!(pixel(&out, 115, 50), [0, 0, 255, 255], "inside the disc");
+        let ring = pixel(&out, 100, 69);
+        assert!(ring[0] > 200 && ring[1] > 200, "white ring: {ring:?}");
+        let digit = (44..57).any(|y| pixel(&out, 100, y)[0] > 150);
+        assert!(digit, "the number is drawn in a light colour on blue");
+    }
+
+    #[test]
+    fn shift_click_and_shift_drag_pick_several_marks() {
+        let ctx = ctx();
+        let mut ed = editor();
+        drive(&mut ed, &ctx, vec![]);
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        for x in [10.0, 60.0, 110.0] {
+            ed.push_mark(rect_at(x, 10.0));
+        }
+        ed.pick(0);
+        ed.shift_down = true;
+        ed.toggle_pick(2);
+        assert_eq!(ed.picks(), [0, 2]);
+        assert_eq!(ed.single_pick(), None, "no resize grips with several picked");
+        assert!(ed.mark_grip_at(pos2(30.0, 30.0)).is_none());
+        ed.toggle_pick(0);
+        assert_eq!(ed.picks(), [2], "Shift+click again takes it out");
+
+        // Shift+drag a rectangle over the first two (touching is enough): added.
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(5.0, 60.0));
+        assert!(matches!(ed.drag, Drag::PickArea { .. }));
+        ed.continue_drag(pos2(65.0, 25.0), sel);
+        ed.finish_pick_area(&ctx);
+        ed.end_drag();
+        assert_eq!(ed.picks(), [0, 1, 2]);
+
+        // Without Shift, pressing empty space with the Move tool drops the picks.
+        ed.shift_down = false;
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(100.0, 80.0));
+        ed.end_drag();
+        assert!(ed.picks().is_empty());
+    }
+
+    #[test]
+    fn several_picked_marks_move_recolor_and_delete_together() {
+        let ctx = ctx();
+        let mut ed = editor();
+        let sel = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        ed.selection = Some(sel);
+        for x in [10.0, 60.0, 110.0] {
+            ed.push_mark(rect_at(x, 10.0));
+        }
+        ed.pick_all(vec![0, 2]);
+        let original = ed.marks.clone();
+
+        // Dragging one of them moves both picked ones; the middle stays.
+        ed.drag = ed.begin_drag(&ctx, sel, pos2(10.0, 15.0));
+        assert!(matches!(ed.drag, Drag::MoveMark { index: 0, .. }));
+        ed.continue_drag(pos2(10.0, 45.0), sel);
+        ed.end_drag();
+        let top = |m: &Mark| match m {
+            Mark::Rect { a, .. } => a.y,
+            _ => panic!(),
+        };
+        assert_eq!(ed.marks.iter().map(top).collect::<Vec<_>>(), [40.0, 10.0, 40.0]);
+        assert_eq!(ed.picks(), [0, 2], "still both picked");
+
+        ed.color = Color32::GREEN;
+        ed.restyle_picked(100.0, false, true);
+        let colors: Vec<Color32> = ed
+            .marks
+            .iter()
+            .map(|m| match m {
+                Mark::Rect { color, .. } => *color,
+                _ => panic!(),
+            })
+            .collect();
+        assert_eq!(colors, [Color32::GREEN, Color32::RED, Color32::GREEN]);
+
+        ed.delete_picked();
+        assert_eq!(ed.marks.len(), 1);
+        assert_eq!(top(&ed.marks[0]), 10.0, "the unpicked one is left");
+        ed.undo();
+        ed.undo();
+        ed.undo();
+        assert!(ed.marks == original, "undo brings back each step");
+    }
+
+    #[test]
+    fn ctrl_a_picks_all_and_ctrl_d_duplicates_them() {
+        let ctx = ctx();
+        let mut ed = editing_editor(&ctx);
+        ed.push_mark(rect_at(150.0, 150.0));
+        ed.push_mark(Mark::Step { pos: pos2(250.0, 200.0), n: 1, color: Color32::RED, size: 14.0 });
+        ed.push_mark(Mark::Erase { points: vec![pos2(300.0, 200.0)], width: 8.0 });
+        let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let press = |ed: &mut Editor, key| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                modifiers: ctrl,
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: ctrl,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| ed.frame(ctx));
+        };
+        press(&mut ed, Key::A);
+        assert_eq!(ed.picks(), [0, 1], "everything but the eraser stroke");
+
+        press(&mut ed, Key::D);
+        assert_eq!(ed.marks.len(), 5);
+        assert!(matches!(ed.marks[3], Mark::Rect { a, .. } if a == pos2(166.0, 166.0)));
+        assert!(
+            matches!(ed.marks[4], Mark::Step { n: 2, pos, .. } if pos == pos2(266.0, 216.0)),
+            "a copied step gets the next number"
+        );
+        assert_eq!(ed.picks(), [3, 4], "the copies are picked, ready to move");
+        ed.undo();
+        assert_eq!(ed.marks.len(), 3, "one undo removes all copies");
     }
 
     #[test]
