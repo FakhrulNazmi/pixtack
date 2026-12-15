@@ -153,8 +153,12 @@ Copy / Save / Pin (Enter = Copy, Esc = cancel).
 | Edit (annotate the pin) | right-click → **Edit**, or Ctrl+E |
 | Copy text (OCR) | right-click → **Copy text**, or Ctrl+T |
 | Copy / Save / Reset zoom / Close | right-click menu |
+| Hide or show the blue border | right-click → **Hide border** / **Show border** (this pin only) |
 | Copy | Ctrl+C |
 | Close | Esc or double-click |
+
+On Windows the right-click menu is a normal Windows menu, so it shows in full even on
+a small or zoomed-out pin, with each item's shortcut next to it.
 
 **Edit** reopens the pin in the editor at the same spot, already selected. An image too
 big for the screen (e.g. a scrolling capture) opens at real size on a dark background:
@@ -177,6 +181,7 @@ Tray icon → right-click → **Settings…**
 | Format | PNG or JPG (with quality). The clipboard is always PNG |
 | Start with Windows | starts Pixtack when you sign in (a `Pixtack` value under `HKCU\…\CurrentVersion\Run`, updated if the exe moves) |
 | Remember the last tool | the editor opens with the last tool, color, size and eraser mode |
+| Blue outline around pins | new pins get a thin blue border (on by default). Untick it for borderless pins; right-click a pin to change just that one |
 
 **Save** applies everything straight away, new hotkeys included; **Cancel** changes
 nothing. The settings live in `%APPDATA%\Pixtack\settings.toml`, a plain text file you
