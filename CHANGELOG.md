@@ -4,7 +4,7 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 1.3.2
 
 - **Hide a pin's border:** Settings > Pins > "Blue outline around pins" turns the thin
   blue outline off for new pins. Right-click a pin > Hide border / Show border switches
