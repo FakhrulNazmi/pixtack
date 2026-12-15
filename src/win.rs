@@ -96,6 +96,59 @@ impl Hwnd {
             );
         }
     }
+
+    /// A native right-click menu at the mouse; `None` items are separators.
+    /// Returns the index of the item picked. Windows draws it as its own popup, so
+    /// unlike an egui menu it isn't cut off by a small window (a zoomed-out pin).
+    /// `None` when nothing was picked, or off Windows.
+    pub fn popup_menu(self, items: &[Option<&str>]) -> Option<usize> {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::Foundation::POINT;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW,
+                SetForegroundWindow, TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY,
+                TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
+            };
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return None;
+            }
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    // Ids start at 1: 0 means "nothing picked".
+                    Some(text) => {
+                        let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                        AppendMenuW(menu, MF_STRING, i + 1, w.as_ptr());
+                    }
+                    None => {
+                        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                    }
+                }
+            }
+            let mut at = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut at);
+            // Without this, clicking elsewhere wouldn't close the menu.
+            SetForegroundWindow(self.0 as _);
+            let picked = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                at.x,
+                at.y,
+                0,
+                self.0 as _,
+                std::ptr::null(),
+            );
+            PostMessageW(self.0 as _, WM_NULL, 0, 0);
+            DestroyMenu(menu);
+            (picked > 0).then(|| picked as usize - 1)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = items;
+            None
+        }
+    }
 }
 
 #[cfg(windows)]

@@ -38,6 +38,8 @@ pub struct Settings {
     pub start_with_windows: bool,
     /// The editor opens with the last tool, color and size.
     pub remember_tool: bool,
+    /// Pins get a thin blue outline (so they stand out from the screen behind).
+    pub pin_border: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +53,7 @@ impl Default for Settings {
             jpg_quality: 90,
             start_with_windows: false,
             remember_tool: true,
+            pin_border: true,
         }
     }
 }
@@ -71,6 +74,7 @@ impl Settings {
         put("jpg_quality", Value::Int(self.jpg_quality as i64));
         put("start_with_windows", Value::Bool(self.start_with_windows));
         put("remember_tool", Value::Bool(self.remember_tool));
+        put("pin_border", Value::Bool(self.pin_border));
         out
     }
 
@@ -106,6 +110,7 @@ impl Settings {
                 .map_or(d.jpg_quality, |q| q.clamp(10, 100) as u8),
             start_with_windows: boolean("start_with_windows", d.start_with_windows),
             remember_tool: boolean("remember_tool", d.remember_tool),
+            pin_border: boolean("pin_border", d.pin_border),
         }
     }
 
@@ -592,6 +597,7 @@ mod tests {
             jpg_quality: 75,
             start_with_windows: true,
             remember_tool: false,
+            pin_border: false,
         };
         assert_eq!(Settings::from_text(&s.to_text()), s);
     }

@@ -4,6 +4,15 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- **Hide a pin's border:** Settings > Pins > "Blue outline around pins" turns the thin
+  blue outline off for new pins. Right-click a pin > Hide border / Show border switches
+  it for that pin.
+- **Pin menu no longer cut off:** on Windows a pin's right-click menu is a native menu,
+  so it shows in full on small or zoomed-out pins. It lists each item's shortcut.
+- Scrolling no longer zooms a pin while its right-click menu is open.
+
 ## 1.3.1
 
 - **Esc deselects first:** with shapes selected, Esc only deselects them; the next Esc

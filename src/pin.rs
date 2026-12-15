@@ -108,6 +108,11 @@ struct Pin {
     notice: Option<(String, f64)>,
     /// Hands memory back to Windows while the pin sits idle.
     idle: crate::trim::IdleTrim,
+    /// The thin blue outline; starts from the setting, toggled from the menu.
+    border: bool,
+    /// The right-click menu was open last frame. The menu lives inside the pin's
+    /// window, so zooming out then would squash it to the pin's new height.
+    menu_open: bool,
 }
 
 impl Pin {
@@ -123,6 +128,8 @@ impl Pin {
             ocr_job: None,
             notice: None,
             idle: Default::default(),
+            border: crate::settings::Settings::load().pin_border,
+            menu_open: false,
         }
     }
 
@@ -205,6 +212,60 @@ impl Pin {
                 hw.place(x, y, Some((w, h)));
             }
             None => self.resize(ctx),
+        }
+    }
+}
+
+/// What the right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    Edit,
+    Copy,
+    CopyText,
+    SaveAs,
+    ToggleBorder,
+    ResetZoom,
+    Close,
+}
+
+impl Pin {
+    /// The right-click menu; `None` = separator. After a tab: the shortcut.
+    fn menu_items(&self) -> Vec<Option<(Action, &'static str)>> {
+        let mut items = vec![Some((Action::Edit, "Edit\tCtrl+E")), None];
+        items.push(Some((Action::Copy, "Copy\tCtrl+C")));
+        if crate::ocr::AVAILABLE {
+            items.push(Some((Action::CopyText, "Copy text\tCtrl+T")));
+        }
+        items.push(Some((Action::SaveAs, "Save as…")));
+        let border = if self.border {
+            "Hide border"
+        } else {
+            "Show border"
+        };
+        items.push(Some((Action::ToggleBorder, border)));
+        items.push(Some((Action::ResetZoom, "Reset zoom")));
+        items.push(None);
+        items.push(Some((Action::Close, "Close\tEsc")));
+        items
+    }
+
+    fn run(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::Edit => self.edit(ctx),
+            Action::Copy => output::copy_in_background(self.shot.clone()),
+            Action::CopyText => self.copy_text(ctx),
+            Action::SaveAs => {
+                if let Err(e) = output::save_dialog(&self.shot, &crate::settings::Settings::load())
+                {
+                    crate::log::alert(&format!("Pixtack couldn't save the image:\n\n{e:#}"));
+                }
+            }
+            Action::ToggleBorder => self.border = !self.border,
+            Action::ResetZoom => {
+                self.zoom = 1.0;
+                self.resize(ctx);
+            }
+            Action::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 }
@@ -298,7 +359,7 @@ impl eframe::App for Pin {
         }
         let now = ctx.input(|i| i.time);
         self.poll_ocr(ctx, now);
-        if scroll != 0.0 {
+        if scroll != 0.0 && !self.menu_open {
             let factor = if scroll > 0.0 { 1.1 } else { 1.0 / 1.1 };
             self.zoom = (self.zoom * factor).clamp(0.1, 8.0);
             self.resize(ctx);
@@ -316,11 +377,13 @@ impl eframe::App for Pin {
                     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                painter.rect_stroke(
-                    resp.rect.shrink(0.5),
-                    0.0,
-                    Stroke::new(1.0_f32, Color32::from_rgb(0, 174, 255)),
-                );
+                if self.border {
+                    painter.rect_stroke(
+                        resp.rect.shrink(0.5),
+                        0.0,
+                        Stroke::new(1.0_f32, Color32::from_rgb(0, 174, 255)),
+                    );
+                }
                 if let Some((msg, _)) = &self.notice {
                     let font = egui::FontId::proportional(13.0);
                     let galley = painter.layout_no_wrap(msg.clone(), font, Color32::WHITE);
@@ -336,49 +399,39 @@ impl eframe::App for Pin {
                 if resp.double_clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                resp.context_menu(|ui| {
-                    if ui
-                        .button("Edit")
-                        .on_hover_text("Open the toolbar to annotate this image (Ctrl+E)")
-                        .clicked()
-                    {
-                        ui.close_menu();
-                        self.edit(ctx);
+                // Windows: a native menu, never cut off by a small pin.
+                if let (Some(hwnd), true) = (self.hwnd, resp.secondary_clicked()) {
+                    let items = self.menu_items();
+                    let labels: Vec<Option<&str>> =
+                        items.iter().map(|i| i.map(|(_, l)| l)).collect();
+                    if let Some(Some((action, _))) = hwnd.popup_menu(&labels).map(|k| items[k]) {
+                        self.run(ctx, action);
                     }
-                    ui.separator();
-                    if ui.button("Copy").clicked() {
-                        output::copy_in_background(self.shot.clone());
-                        ui.close_menu();
-                    }
-                    if crate::ocr::AVAILABLE
-                        && ui
-                            .button("Copy text")
-                            .on_hover_text("Read the text in this image and copy it (Ctrl+T)")
-                            .clicked()
-                    {
-                        ui.close_menu();
-                        self.copy_text(ctx);
-                    }
-                    if ui.button("Save as…").clicked() {
-                        ui.close_menu();
-                        if let Err(e) =
-                            output::save_dialog(&self.shot, &crate::settings::Settings::load())
-                        {
-                            crate::log::alert(&format!(
-                                "Pixtack couldn't save the image:\n\n{e:#}"
-                            ));
+                    ctx.request_repaint();
+                    return;
+                }
+                if self.hwnd.is_some() {
+                    return;
+                }
+                let menu = resp.context_menu(|ui| {
+                    for item in self.menu_items() {
+                        match item {
+                            Some((action, label)) => {
+                                if ui
+                                    .button(label.split('\t').next().unwrap_or(label))
+                                    .clicked()
+                                {
+                                    ui.close_menu();
+                                    self.run(ctx, action);
+                                }
+                            }
+                            None => {
+                                ui.separator();
+                            }
                         }
                     }
-                    if ui.button("Reset zoom").clicked() {
-                        self.zoom = 1.0;
-                        self.resize(ctx);
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui.button("Close").clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
                 });
+                self.menu_open = menu.is_some();
             });
     }
 }

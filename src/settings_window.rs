@@ -275,6 +275,13 @@ impl Window {
                 &mut self.s.remember_tool,
                 "Remember the last tool, color and size",
             );
+            ui.separator();
+
+            ui.heading("Pins");
+            ui.checkbox(
+                &mut self.s.pin_border,
+                "Blue outline around pins (right-click a pin to toggle it there)",
+            );
 
             ui.add_space(8.0);
             if let Some(e) = &self.save_error {
