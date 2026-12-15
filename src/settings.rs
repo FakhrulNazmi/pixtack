@@ -40,6 +40,8 @@ pub struct Settings {
     pub remember_tool: bool,
     /// Pins get a thin blue outline (so they stand out from the screen behind).
     pub pin_border: bool,
+    /// Ask GitHub once a day whether a newer version is out (see `update.rs`).
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -51,9 +53,11 @@ impl Default for Settings {
             save_without_asking: false,
             format: Format::Png,
             jpg_quality: 90,
-            start_with_windows: false,
+            // On: otherwise F1 silently stops working after a restart.
+            start_with_windows: true,
             remember_tool: true,
             pin_border: true,
+            check_updates: true,
         }
     }
 }
@@ -75,6 +79,7 @@ impl Settings {
         put("start_with_windows", Value::Bool(self.start_with_windows));
         put("remember_tool", Value::Bool(self.remember_tool));
         put("pin_border", Value::Bool(self.pin_border));
+        put("check_updates", Value::Bool(self.check_updates));
         out
     }
 
@@ -111,6 +116,7 @@ impl Settings {
             start_with_windows: boolean("start_with_windows", d.start_with_windows),
             remember_tool: boolean("remember_tool", d.remember_tool),
             pin_border: boolean("pin_border", d.pin_border),
+            check_updates: boolean("check_updates", d.check_updates),
         }
     }
 
@@ -595,9 +601,10 @@ mod tests {
             save_without_asking: true,
             format: Format::Jpg,
             jpg_quality: 75,
-            start_with_windows: true,
+            start_with_windows: false,
             remember_tool: false,
             pin_border: false,
+            check_updates: false,
         };
         assert_eq!(Settings::from_text(&s.to_text()), s);
     }

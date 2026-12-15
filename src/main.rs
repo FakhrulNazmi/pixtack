@@ -15,6 +15,8 @@ mod scroll;
 mod settings;
 mod settings_window;
 mod trim;
+mod update;
+mod welcome;
 mod win;
 
 use anyhow::{anyhow, Result};
@@ -63,6 +65,8 @@ fn doing(command: &str) -> &'static str {
         "scroll" => "finish the scrolling capture",
         "edit" => "open the editor",
         "settings" => "open Settings",
+        "welcome" => "show the welcome window",
+        "update" => "show the update window",
         _ => "start",
     }
 }
@@ -76,6 +80,8 @@ fn run(command: &str, args: &[String]) -> Result<()> {
         "scroll" => scroll::run(&args[2..]),
         "edit" => editor::run_edit(&args[2..]),
         "settings" => settings_window::run(),
+        "welcome" => welcome::run_welcome(),
+        "update" => welcome::run_update(args.get(2).map_or("", String::as_str)),
         "pin" => {
             let path = args
                 .get(2)

@@ -26,8 +26,9 @@ view while you work.
 - **Scrolling capture** of long pages
 - **Copy the text** out of a screenshot (OCR, offline)
 - **Pin the clipboard**: an image, a color code as a swatch, or text as a note
-- A 2.8 MB download: one exe, no installer, starts instantly, no account, nothing sent
-  anywhere
+- A 2.9 MB download: one exe, no installer, starts instantly, no account, nothing about
+  you sent anywhere (the only connection is an optional daily update check, see
+  [PRIVACY.md](PRIVACY.md))
 
 <!--
   SCREENSHOTS go here, 2 or 3 of them (for example: marking up with steps and arrows,
@@ -70,8 +71,8 @@ under the **^** arrow if Windows hides it). Pixtack now waits in the background:
 - **Tray icon**: left-click = screenshot; right-click = Capture, Pin clipboard,
   Settings…, Restart, Quit
 
-The hotkeys and more can be changed in [Settings](#settings). To start Pixtack when
-you sign in, turn on **Start with Windows** there.
+The first time, a small welcome window shows these keys. Pixtack then starts when you
+sign in to Windows; the hotkeys and more can be changed in [Settings](#settings).
 
 ## Controls
 
@@ -179,8 +180,9 @@ Tray icon → right-click → **Settings…**
 | Folder | where saves go (default: Pictures\Pixtack) |
 | Save without asking | Ctrl+S / Save icon saves straight into the folder as `Pixtack_<time>.png` and says where; otherwise the dialog opens in that folder |
 | Format | PNG or JPG (with quality). The clipboard is always PNG |
-| Start with Windows | starts Pixtack when you sign in (a `Pixtack` value under `HKCU\…\CurrentVersion\Run`, updated if the exe moves) |
+| Start with Windows | starts Pixtack when you sign in (on by default; a `Pixtack` value under `HKCU\…\CurrentVersion\Run`, updated if the exe moves) |
 | Remember the last tool | the editor opens with the last tool, color, size and eraser mode |
+| Tell me when a new version is out | once a day, checks GitHub for the newest version number (nothing else is sent, see [PRIVACY.md](PRIVACY.md)). A newer one is announced once in a small window and stays in the tray menu as **Update available** |
 | Blue outline around pins | new pins get a thin blue border (on by default). Untick it for borderless pins; right-click a pin to change just that one |
 
 **Save** applies everything straight away, new hotkeys included; **Cancel** changes

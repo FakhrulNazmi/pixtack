@@ -349,7 +349,12 @@ impl Window {
             row(ui, p, "Remember the last tool, color and size", |ui| {
                 toggle(ui, p, &mut self.s.remember_tool);
             });
+            divider(ui, p);
+            row(ui, p, "Tell me when a new version is out", |ui| {
+                toggle(ui, p, &mut self.s.check_updates);
+            });
         });
+        note(ui, crate::update::PRIVACY_NOTE, p.sub);
 
         section(ui, p, "Pins", |ui| {
             row(ui, p, "Blue outline around pins", |ui| {
@@ -365,22 +370,22 @@ impl Window {
 }
 
 /// Colors in the style of macOS System Settings, light or dark.
-struct Palette {
-    bg: Color32,
-    bar: Color32,
-    card: Color32,
-    border: Color32,
-    line: Color32,
-    text: Color32,
-    sub: Color32,
-    accent: Color32,
-    track: Color32,
-    key: Color32,
-    red: Color32,
+pub(crate) struct Palette {
+    pub(crate) bg: Color32,
+    pub(crate) bar: Color32,
+    pub(crate) card: Color32,
+    pub(crate) border: Color32,
+    pub(crate) line: Color32,
+    pub(crate) text: Color32,
+    pub(crate) sub: Color32,
+    pub(crate) accent: Color32,
+    pub(crate) track: Color32,
+    pub(crate) key: Color32,
+    pub(crate) red: Color32,
 }
 
 impl Palette {
-    fn new(dark: bool) -> Self {
+    pub(crate) fn new(dark: bool) -> Self {
         let c = Color32::from_rgb;
         if dark {
             Palette {
@@ -415,7 +420,7 @@ impl Palette {
 }
 
 /// Rounded buttons and fields, the palette's text color.
-fn style(ui: &mut egui::Ui, p: &Palette) {
+pub(crate) fn style(ui: &mut egui::Ui, p: &Palette) {
     let s = ui.style_mut();
     s.spacing.item_spacing = vec2(8.0, 0.0);
     s.spacing.button_padding = vec2(12.0, 4.0);
@@ -443,7 +448,12 @@ fn style(ui: &mut egui::Ui, p: &Palette) {
 }
 
 /// A small gray title, then the rows in a rounded card.
-fn section(ui: &mut egui::Ui, p: &Palette, title: &str, add_rows: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn section(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    title: &str,
+    add_rows: impl FnOnce(&mut egui::Ui),
+) {
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui.add_space(6.0);
@@ -462,7 +472,12 @@ fn section(ui: &mut egui::Ui, p: &Palette, title: &str, add_rows: impl FnOnce(&m
 }
 
 /// One setting: its name on the left, its control on the right.
-fn row(ui: &mut egui::Ui, p: &Palette, label: &str, add_control: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    add_control: impl FnOnce(&mut egui::Ui),
+) {
     let size = vec2(ui.available_width(), 34.0);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_size(size);
@@ -472,7 +487,7 @@ fn row(ui: &mut egui::Ui, p: &Palette, label: &str, add_control: impl FnOnce(&mu
 }
 
 /// The thin line between two rows of a card.
-fn divider(ui: &mut egui::Ui, p: &Palette) {
+pub(crate) fn divider(ui: &mut egui::Ui, p: &Palette) {
     let r = ui.available_rect_before_wrap();
     ui.painter()
         .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, p.line));
@@ -480,16 +495,22 @@ fn divider(ui: &mut egui::Ui, p: &Palette) {
 }
 
 /// Small gray (or red) text under a card.
-fn note(ui: &mut egui::Ui, text: &str, color: Color32) {
+pub(crate) fn note(ui: &mut egui::Ui, text: &str, color: Color32) {
     ui.add_space(5.0);
-    ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        ui.label(RichText::new(text).size(11.5).color(color));
-    });
+    egui::Frame::none()
+        .inner_margin(Margin {
+            left: 6.0,
+            right: 6.0,
+            top: 0.0,
+            bottom: 0.0,
+        })
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(11.5).color(color));
+        });
 }
 
 /// A macOS-style on/off switch.
-fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
+pub(crate) fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
     let size = vec2(38.0, 22.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.clicked() {
@@ -544,7 +565,7 @@ fn segmented<T: PartialEq + Copy>(
 }
 
 /// Keys shown as a small key cap, e.g. F1 or Ctrl+Shift+A.
-fn key_cap(ui: &mut egui::Ui, p: &Palette, text: &str, color: Color32) {
+pub(crate) fn key_cap(ui: &mut egui::Ui, p: &Palette, text: &str, color: Color32) {
     let galley =
         ui.painter()
             .layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), color);

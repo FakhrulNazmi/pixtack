@@ -4,6 +4,17 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## Unreleased
+
+- **Welcome window:** the first time Pixtack starts, a small window says it's running in
+  the tray, shows the capture and pin keys, and has two switches: start with Windows,
+  and update notifications.
+- **Starts with Windows by default**, so F1 keeps working after a restart. Your own
+  choice is kept if you already saved settings.
+- **Update notifications:** once a day Pixtack checks GitHub for a newer version (only
+  the version number; see PRIVACY.md). When there is one, a small window says so once,
+  and the tray menu shows "Update available". Turn it off in Settings > General.
+
 ## 1.3.3
 
 - **New Settings look:** the Settings window is laid out like macOS System Settings:

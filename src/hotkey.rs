@@ -146,6 +146,18 @@ fn settings_mtime() -> Option<std::time::SystemTime> {
 #[cfg(not(target_os = "macos"))]
 pub fn run() -> Result<()> {
     let manager = GlobalHotKeyManager::new()?;
+    // First run: no settings file yet. Write the defaults (so this happens once)
+    // and, once the tray icon is up, say hello.
+    let settings_file = crate::settings::settings_path();
+    let first_run = !settings_file.exists();
+    if first_run {
+        if let Some(dir) = settings_file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = Settings::default().save_to(&settings_file) {
+            crate::log::error!("could not write the first settings: {e}");
+        }
+    }
     #[allow(unused_mut)] // reloaded on Windows
     let mut settings = Settings::load();
     let mut keys = Registered::register(&manager, &settings, true);
@@ -225,9 +237,20 @@ pub fn run() -> Result<()> {
         let tray = TrayIconBuilder::new()
             .with_icon(tray_image()?)
             .with_tooltip(tooltip(&settings))
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .build()?;
+
+        if first_run {
+            if let Err(e) = Command::new(&launcher.exe).arg("welcome").spawn() {
+                crate::log::error!("could not show the welcome window: {e}");
+            }
+        }
+        // A newer version: an item at the top of the menu, and once per version
+        // a small window saying so.
+        let updates = crate::update::watch();
+        let update_item = MenuItem::new("", true, None);
+        let mut update_tag: Option<String> = None;
 
         let menu_rx = MenuEvent::receiver();
         let tray_rx = TrayIconEvent::receiver();
@@ -247,6 +270,20 @@ pub fn run() -> Result<()> {
             while let Ok(ev) = rx.try_recv() {
                 on_hotkey(&mut launcher, &keys, ev);
             }
+            while let Ok(tag) = updates.try_recv() {
+                let version = tag.trim_start_matches('v');
+                update_item.set_text(format!("Update available: {version}…"));
+                if update_tag.is_none() {
+                    let _ = menu.insert(&update_item, 0);
+                    let _ = menu.insert(&PredefinedMenuItem::separator(), 1);
+                }
+                let _ =
+                    tray.set_tooltip(Some(format!("{} (update available)", tooltip(&settings))));
+                if crate::update::first_time(&tag) {
+                    let _ = Command::new(&launcher.exe).arg("update").arg(&tag).spawn();
+                }
+                update_tag = Some(tag);
+            }
             while let Ok(ev) = tray_rx.try_recv() {
                 // Left click on the icon = capture (right click opens the menu).
                 if let TrayIconEvent::Click {
@@ -259,7 +296,11 @@ pub fn run() -> Result<()> {
                 }
             }
             while let Ok(ev) = menu_rx.try_recv() {
-                if ev.id == *capture_item.id() {
+                if ev.id == *update_item.id() {
+                    if let Some(tag) = &update_tag {
+                        crate::update::open_url(&crate::update::release_page(tag));
+                    }
+                } else if ev.id == *capture_item.id() {
                     launcher.capture();
                 } else if ev.id == *pin_item.id() {
                     launcher.pin_clipboard();
@@ -293,7 +334,11 @@ pub fn run() -> Result<()> {
                 keys.report_missing(&settings);
                 capture_item.set_text(label("Capture", &settings.capture_hotkey));
                 pin_item.set_text(label("Pin clipboard", &settings.pin_hotkey));
-                let _ = tray.set_tooltip(Some(tooltip(&settings)));
+                let mut tip = tooltip(&settings);
+                if update_tag.is_some() {
+                    tip.push_str(" (update available)");
+                }
+                let _ = tray.set_tooltip(Some(tip));
                 if old.start_with_windows != settings.start_with_windows {
                     startup::apply(settings.start_with_windows);
                 }

@@ -11,6 +11,8 @@ START
 3. A small blue icon appears near the clock, bottom-right.
    If you don't see it, click the ^ arrow next to the clock.
    Pixtack is now running in the background.
+   The first time, a small welcome window shows the keys. Pixtack starts
+   with Windows from now on (switch it off there or in Settings).
 
 TAKE A SCREENSHOT
 -----------------
