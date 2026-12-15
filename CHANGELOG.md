@@ -4,7 +4,7 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
-## Unreleased
+## 1.4.0
 
 - **Welcome window:** the first time Pixtack starts, a small window says it's running in
   the tray, shows the capture and pin keys, and has two switches: start with Windows,
