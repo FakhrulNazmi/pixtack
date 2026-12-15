@@ -4,6 +4,13 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## 1.3.3
+
+- **New Settings look:** the Settings window is laid out like macOS System Settings:
+  sections in rounded cards, one setting per row with its control on the right, on/off
+  switches instead of checkboxes and a PNG | JPG switch. Save and Cancel stay at the
+  bottom, however far you scroll. Follows Windows' light or dark mode.
+
 ## 1.3.2
 
 - **Hide a pin's border:** Settings > Pins > "Blue outline around pins" turns the thin
