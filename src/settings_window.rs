@@ -4,7 +4,10 @@
 
 use crate::settings::{self, Format, Hotkey, Settings};
 use anyhow::{anyhow, Result};
-use eframe::egui::{self, Color32, Key, RichText};
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, Key, Layout, Margin, Rect, RichText, Rounding, Sense,
+    Stroke, Vec2,
+};
 use std::path::PathBuf;
 
 /// The window title (the daemon finds an open window by it).
@@ -15,8 +18,9 @@ pub fn run() -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
             .with_icon(crate::icon::window_icon())
-            .with_inner_size([470.0, 450.0])
-            .with_resizable(false),
+            .with_inner_size([540.0, 570.0])
+            .with_min_inner_size([460.0, 400.0])
+            .with_resizable(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -183,60 +187,117 @@ impl Window {
         }
     }
 
-    fn hotkey_row(&mut self, ui: &mut egui::Ui, which: Which, name: &str) {
-        ui.label(name);
+    /// One hotkey row: name, the keys as a key cap, and Change.
+    fn hotkey_row(&mut self, ui: &mut egui::Ui, p: &Palette, which: Which, name: &str) {
         let waiting = self.changing == Some(which);
         let hk = self.hotkey_mut(which).clone();
-        let text = if waiting {
-            RichText::new("Press the new keys…").italics()
-        } else if hk.is_none() {
-            RichText::new("None").weak()
-        } else {
-            RichText::new(hk.to_string()).strong()
-        };
-        ui.add_sized([170.0, 24.0], egui::Label::new(text).selectable(false));
-        let button = if waiting { "Cancel" } else { "Change" };
-        if ui.button(button).clicked() {
+        let mut clicked = false;
+        row(ui, p, name, |ui| {
+            let button = if waiting { "Cancel" } else { "Change" };
+            clicked = ui.button(button).clicked();
+            let (text, color) = if waiting {
+                ("Press the new keys…".to_owned(), p.accent)
+            } else if hk.is_none() {
+                ("None".to_owned(), p.sub)
+            } else {
+                (hk.to_string(), p.text)
+            };
+            key_cap(ui, p, &text, color);
+        });
+        if clicked {
             self.changing = if waiting { None } else { Some(which) };
             self.hotkey_error = None;
         }
-        ui.end_row();
     }
 
     fn frame(&mut self, ctx: &egui::Context) {
         self.take_key_press(ctx);
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
+        let p = Palette::new(ctx.style().visuals.dark_mode);
 
-            ui.heading("Hotkeys");
-            egui::Grid::new("hotkeys")
-                .num_columns(3)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    self.hotkey_row(ui, Which::Capture, "Capture");
-                    self.hotkey_row(ui, Which::Pin, "Pin clipboard");
+        // The bar at the bottom: always visible, however far the page is scrolled.
+        egui::TopBottomPanel::bottom("buttons")
+            .frame(
+                egui::Frame::none()
+                    .fill(p.bar)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .inner_margin(Margin::symmetric(20.0, 10.0)),
+            )
+            .show(ctx, |ui| {
+                style(ui, &p);
+                if let Some(e) = &self.save_error {
+                    ui.colored_label(p.red, e);
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Reset to defaults").clicked() {
+                        self.s = Settings::default();
+                        self.changing = None;
+                        self.hotkey_error = None;
+                        self.save_error = None;
+                    }
+                    if ui
+                        .button("Open log folder")
+                        .on_hover_text("pixtack.log: errors, useful when reporting a problem")
+                        .clicked()
+                    {
+                        let dir = settings::config_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        #[cfg(windows)]
+                        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let save =
+                            egui::Button::new(RichText::new("Save").color(Color32::WHITE).strong())
+                                .fill(p.accent)
+                                .stroke(Stroke::NONE)
+                                .min_size(vec2(76.0, 0.0));
+                        if ui.add(save).clicked() {
+                            self.save();
+                        }
+                        if ui
+                            .add(egui::Button::new("Cancel").min_size(vec2(76.0, 0.0)))
+                            .clicked()
+                        {
+                            self.close = true;
+                        }
+                    });
                 });
-            if self.changing.is_some() {
-                ui.label(
-                    RichText::new("Esc = cancel, Backspace = no hotkey")
-                        .weak()
-                        .small(),
-                );
-            }
-            if let Some(e) = &self.hotkey_error {
-                ui.colored_label(Color32::from_rgb(235, 87, 87), e);
-            }
-            ui.separator();
+            });
 
-            ui.heading("Saving");
-            ui.horizontal(|ui| {
-                ui.label("Folder");
-                let hint = settings::default_save_dir().display().to_string();
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.s.save_folder)
-                        .hint_text(hint)
-                        .desired_width(290.0),
-                );
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(p.bg))
+            .show(ctx, |ui| {
+                style(ui, &p);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::none()
+                            .inner_margin(Margin {
+                                left: 20.0,
+                                right: 20.0,
+                                top: 6.0,
+                                bottom: 16.0,
+                            })
+                            .show(ui, |ui| self.sections(ui, &p));
+                    });
+            });
+    }
+
+    fn sections(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        section(ui, p, "Hotkeys", |ui| {
+            self.hotkey_row(ui, p, Which::Capture, "Capture");
+            divider(ui, p);
+            self.hotkey_row(ui, p, Which::Pin, "Pin clipboard");
+        });
+        if self.changing.is_some() {
+            note(ui, "Esc = cancel, Backspace = no hotkey", p.sub);
+        } else if let Some(e) = &self.hotkey_error {
+            note(ui, e, p.red);
+        } else {
+            note(ui, "In the editor, the pin key pins the selection.", p.sub);
+        }
+
+        section(ui, p, "Saving", |ui| {
+            row(ui, p, "Folder", |ui| {
                 if ui.button("Browse…").clicked() {
                     let mut dialog = rfd::FileDialog::new();
                     let current = self.s.save_dir();
@@ -247,76 +308,258 @@ impl Window {
                         self.s.save_folder = dir.display().to_string();
                     }
                 }
+                let hint = settings::default_save_dir().display().to_string();
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.s.save_folder)
+                        .hint_text(hint)
+                        .desired_width(ui.available_width().min(260.0)),
+                );
             });
-            ui.checkbox(
-                &mut self.s.save_without_asking,
-                "Save without asking (Ctrl+S saves straight into the folder)",
-            );
-            ui.horizontal(|ui| {
-                ui.label("Format");
-                ui.radio_value(&mut self.s.format, Format::Png, "PNG");
-                ui.radio_value(&mut self.s.format, Format::Jpg, "JPG");
-                ui.add_enabled_ui(self.s.format == Format::Jpg, |ui| {
-                    ui.label("   quality");
+            divider(ui, p);
+            row(ui, p, "Save without asking", |ui| {
+                toggle(ui, p, &mut self.s.save_without_asking);
+            });
+            divider(ui, p);
+            row(ui, p, "Format", |ui| {
+                segmented(
+                    ui,
+                    p,
+                    &mut self.s.format,
+                    &[(Format::Png, "PNG"), (Format::Jpg, "JPG")],
+                );
+            });
+            if self.s.format == Format::Jpg {
+                divider(ui, p);
+                row(ui, p, "JPG quality", |ui| {
                     ui.add(egui::Slider::new(&mut self.s.jpg_quality, 10..=100));
                 });
-            });
-            ui.separator();
-
-            ui.heading("Startup");
-            ui.checkbox(
-                &mut self.s.start_with_windows,
-                "Start Pixtack when Windows starts",
-            );
-            ui.separator();
-
-            ui.heading("Editor");
-            ui.checkbox(
-                &mut self.s.remember_tool,
-                "Remember the last tool, color and size",
-            );
-            ui.separator();
-
-            ui.heading("Pins");
-            ui.checkbox(
-                &mut self.s.pin_border,
-                "Blue outline around pins (right-click a pin to toggle it there)",
-            );
-
-            ui.add_space(8.0);
-            if let Some(e) = &self.save_error {
-                ui.colored_label(Color32::from_rgb(235, 87, 87), e);
             }
-            ui.horizontal(|ui| {
-                if ui.button("Reset to defaults").clicked() {
-                    self.s = Settings::default();
-                    self.changing = None;
-                    self.hotkey_error = None;
-                }
-                if ui
-                    .button("Open log folder")
-                    .on_hover_text("pixtack.log: errors, useful when reporting a problem")
-                    .clicked()
-                {
-                    let dir = settings::config_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    #[cfg(windows)]
-                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("Save").strong()))
-                        .clicked()
-                    {
-                        self.save();
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.close = true;
-                    }
-                });
+        });
+        note(
+            ui,
+            "Without asking, Ctrl+S saves straight into the folder.",
+            p.sub,
+        );
+
+        section(ui, p, "General", |ui| {
+            row(ui, p, "Start Pixtack when Windows starts", |ui| {
+                toggle(ui, p, &mut self.s.start_with_windows);
+            });
+            divider(ui, p);
+            row(ui, p, "Remember the last tool, color and size", |ui| {
+                toggle(ui, p, &mut self.s.remember_tool);
             });
         });
+
+        section(ui, p, "Pins", |ui| {
+            row(ui, p, "Blue outline around pins", |ui| {
+                toggle(ui, p, &mut self.s.pin_border);
+            });
+        });
+        note(
+            ui,
+            "Right-click a pin to change it for that pin only.",
+            p.sub,
+        );
     }
+}
+
+/// Colors in the style of macOS System Settings, light or dark.
+struct Palette {
+    bg: Color32,
+    bar: Color32,
+    card: Color32,
+    border: Color32,
+    line: Color32,
+    text: Color32,
+    sub: Color32,
+    accent: Color32,
+    track: Color32,
+    key: Color32,
+    red: Color32,
+}
+
+impl Palette {
+    fn new(dark: bool) -> Self {
+        let c = Color32::from_rgb;
+        if dark {
+            Palette {
+                bg: c(30, 30, 30),
+                bar: c(38, 38, 40),
+                card: c(44, 44, 46),
+                border: c(58, 58, 60),
+                line: c(56, 56, 58),
+                text: c(245, 245, 247),
+                sub: c(152, 152, 157),
+                accent: c(10, 132, 255),
+                track: c(72, 72, 74),
+                key: c(58, 58, 60),
+                red: c(255, 105, 97),
+            }
+        } else {
+            Palette {
+                bg: c(236, 236, 236),
+                bar: c(246, 246, 246),
+                card: c(255, 255, 255),
+                border: c(218, 218, 220),
+                line: c(229, 229, 234),
+                text: c(29, 29, 31),
+                sub: c(134, 134, 139),
+                accent: c(0, 122, 255),
+                track: c(214, 214, 218),
+                key: c(242, 242, 247),
+                red: c(215, 58, 73),
+            }
+        }
+    }
+}
+
+/// Rounded buttons and fields, the palette's text color.
+fn style(ui: &mut egui::Ui, p: &Palette) {
+    let s = ui.style_mut();
+    s.spacing.item_spacing = vec2(8.0, 0.0);
+    s.spacing.button_padding = vec2(12.0, 4.0);
+    s.spacing.interact_size.y = 26.0;
+    s.visuals.override_text_color = Some(p.text);
+    s.visuals.extreme_bg_color = p.key; // text fields
+    s.visuals.selection.bg_fill = p.accent;
+    s.visuals.slider_trailing_fill = true;
+    let w = &mut s.visuals.widgets;
+    for v in [
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.noninteractive,
+    ] {
+        v.rounding = Rounding::same(6.0);
+    }
+    w.inactive.weak_bg_fill = p.card;
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    w.hovered.weak_bg_fill = p.key;
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, p.border);
+    w.active.weak_bg_fill = p.track;
+    w.hovered.expansion = 0.0;
+    w.active.expansion = 0.0;
+}
+
+/// A small gray title, then the rows in a rounded card.
+fn section(ui: &mut egui::Ui, p: &Palette, title: &str, add_rows: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        ui.label(RichText::new(title).size(12.5).strong().color(p.sub));
+    });
+    ui.add_space(4.0);
+    egui::Frame::none()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0_f32, p.border))
+        .rounding(10.0)
+        .inner_margin(Margin::symmetric(14.0, 2.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_rows(ui);
+        });
+}
+
+/// One setting: its name on the left, its control on the right.
+fn row(ui: &mut egui::Ui, p: &Palette, label: &str, add_control: impl FnOnce(&mut egui::Ui)) {
+    let size = vec2(ui.available_width(), 34.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(size);
+        ui.add(egui::Label::new(RichText::new(label).color(p.text)).selectable(false));
+        ui.with_layout(Layout::right_to_left(Align::Center), add_control);
+    });
+}
+
+/// The thin line between two rows of a card.
+fn divider(ui: &mut egui::Ui, p: &Palette) {
+    let r = ui.available_rect_before_wrap();
+    ui.painter()
+        .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, p.line));
+    ui.add_space(1.0);
+}
+
+/// Small gray (or red) text under a card.
+fn note(ui: &mut egui::Ui, text: &str, color: Color32) {
+    ui.add_space(5.0);
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        ui.label(RichText::new(text).size(11.5).color(color));
+    });
+}
+
+/// A macOS-style on/off switch.
+fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
+    let size = vec2(38.0, 22.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool(resp.id, *on);
+    let painter = ui.painter();
+    let r = rect.height() / 2.0;
+    painter.rect_filled(rect, r, mix(p.track, p.accent, t));
+    let x = egui::lerp((rect.left() + r)..=(rect.right() - r), t);
+    let knob = pos2(x, rect.center().y);
+    painter.circle_filled(
+        knob + vec2(0.0, 0.5),
+        r - 2.0,
+        Color32::from_black_alpha(40),
+    );
+    painter.circle_filled(knob, r - 2.0, Color32::WHITE);
+    resp
+}
+
+/// Two or more options side by side, the chosen one raised (like PNG | JPG).
+fn segmented<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    value: &mut T,
+    options: &[(T, &str)],
+) {
+    const SEG: Vec2 = vec2(56.0, 22.0);
+    let size = vec2(SEG.x * options.len() as f32 + 4.0, SEG.y + 4.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 7.0, p.track);
+    for (k, (option, label)) in options.iter().enumerate() {
+        let at = rect.min + vec2(2.0 + SEG.x * k as f32, 2.0);
+        let seg = Rect::from_min_size(at, SEG);
+        let resp = ui.interact(seg, ui.id().with(("segment", k)), Sense::click());
+        if resp.clicked() {
+            *value = *option;
+        }
+        let chosen = *value == *option;
+        if chosen {
+            ui.painter().rect_filled(seg, 5.0, p.card);
+        }
+        ui.painter().text(
+            seg.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            egui::FontId::proportional(13.0),
+            if chosen { p.text } else { p.sub },
+        );
+    }
+}
+
+/// Keys shown as a small key cap, e.g. F1 or Ctrl+Shift+A.
+fn key_cap(ui: &mut egui::Ui, p: &Palette, text: &str, color: Color32) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), color);
+    let size = vec2(galley.size().x + 18.0, 24.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter()
+        .rect(rect, 5.0, p.key, Stroke::new(1.0_f32, p.border));
+    let at = rect.center() - galley.size() / 2.0;
+    ui.painter().galley(at, galley, color);
+}
+
+/// `a` to `b` by `t` (0 to 1).
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
 #[cfg(test)]
