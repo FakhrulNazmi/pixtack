@@ -121,6 +121,23 @@ impl Hwnd {
         }
     }
 
+    /// Windows 11: round the corners of a borderless window (ignored on Windows 10).
+    pub fn round_corners(self) {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            };
+            let round: i32 = DWMWCP_ROUND;
+            DwmSetWindowAttribute(
+                self.0 as _,
+                DWMWA_WINDOW_CORNER_PREFERENCE as _,
+                &round as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
     /// A native right-click menu at the mouse; `None` items are separators.
     /// Returns the index of the item picked. Windows draws it as its own popup, so
     /// unlike an egui menu it isn't cut off by a small window (a zoomed-out pin).
@@ -235,5 +252,103 @@ impl Placement {
             self.hwnd.place(x, y, Some((w, h)));
         }
         ctx.request_repaint();
+    }
+}
+
+/// Copies one fixed area of the desktop, again and again (scrolling capture).
+/// Only that area is copied, and the GDI objects are made once: several times
+/// faster than grabbing the whole monitor for each frame.
+#[cfg(windows)]
+pub struct ScreenArea {
+    screen: windows_sys::Win32::Graphics::Gdi::HDC,
+    mem: windows_sys::Win32::Graphics::Gdi::HDC,
+    bitmap: windows_sys::Win32::Graphics::Gdi::HBITMAP,
+    old: windows_sys::Win32::Graphics::Gdi::HGDIOBJ,
+    rect: [i32; 4],
+}
+
+#[cfg(windows)]
+impl ScreenArea {
+    /// `rect`: x, y, w, h in desktop pixels.
+    pub fn new(rect: [i32; 4]) -> Option<Self> {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        if rect[2] <= 0 || rect[3] <= 0 {
+            return None;
+        }
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return None;
+            }
+            let mem = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, rect[2], rect[3]);
+            if mem.is_null() || bitmap.is_null() {
+                if !bitmap.is_null() {
+                    DeleteObject(bitmap);
+                }
+                if !mem.is_null() {
+                    DeleteDC(mem);
+                }
+                ReleaseDC(std::ptr::null_mut(), screen);
+                return None;
+            }
+            let old = SelectObject(mem, bitmap);
+            Some(Self {
+                screen,
+                mem,
+                bitmap,
+                old,
+                rect,
+            })
+        }
+    }
+
+    /// The area now, as RGBA rows.
+    pub fn grab(&self) -> Option<Vec<u8>> {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        let [x, y, w, h] = self.rect;
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        unsafe {
+            if BitBlt(self.mem, 0, 0, w, h, self.screen, x, y, SRCCOPY) == 0 {
+                return None;
+            }
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h; // top-down rows
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            let lines = GetDIBits(
+                self.mem,
+                self.bitmap,
+                0,
+                h as u32,
+                buf.as_mut_ptr().cast(),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            if lines != h {
+                return None;
+            }
+        }
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2); // BGRA -> RGBA
+            px[3] = 255;
+        }
+        Some(buf)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ScreenArea {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        unsafe {
+            SelectObject(self.mem, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.mem);
+            ReleaseDC(std::ptr::null_mut(), self.screen);
+        }
     }
 }
