@@ -127,8 +127,13 @@ pub fn save_to_folder(shot: &Shot, settings: &Settings) -> Result<PathBuf> {
 }
 
 /// Ask where to save (starting in the settings' folder and format), then write
-/// it. Cancelling the dialog is not an error.
-pub fn save_dialog(shot: &Shot, settings: &Settings) -> Result<()> {
+/// it. Cancelling the dialog is not an error. `owner`: the window the dialog
+/// belongs to, so it opens in front of it (a pin is always on top).
+pub fn save_dialog(
+    shot: &Shot,
+    settings: &Settings,
+    owner: Option<crate::win::Hwnd>,
+) -> Result<()> {
     let png = ("PNG image", &["png"][..]);
     let jpg = ("JPG image", &["jpg", "jpeg"][..]);
     let filters = match settings.format {
@@ -143,6 +148,12 @@ pub fn save_dialog(shot: &Shot, settings: &Settings) -> Result<()> {
     for (name, exts) in filters {
         dialog = dialog.add_filter(name, exts);
     }
+    #[cfg(windows)]
+    if let Some(owner) = &owner {
+        dialog = dialog.set_parent(owner);
+    }
+    #[cfg(not(windows))]
+    let _ = owner;
     let dir = settings.save_dir();
     if dir.is_dir() {
         dialog = dialog.set_directory(&dir);
@@ -165,7 +176,7 @@ pub fn save(shot: &Shot, settings: &Settings) -> Result<()> {
             Err(e) => crate::log::error!("could not save into the folder ({e:#}); asking instead"),
         }
     }
-    save_dialog(shot, settings)
+    save_dialog(shot, settings, None)
 }
 
 pub fn load_png(path: &Path) -> Result<Shot> {

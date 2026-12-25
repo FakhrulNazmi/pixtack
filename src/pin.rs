@@ -255,7 +255,8 @@ impl Pin {
             Action::Copy => output::copy_in_background(self.shot.clone()),
             Action::CopyText => self.copy_text(ctx),
             Action::SaveAs => {
-                if let Err(e) = output::save_dialog(&self.shot, &crate::settings::Settings::load())
+                if let Err(e) =
+                    output::save_dialog(&self.shot, &crate::settings::Settings::load(), self.hwnd)
                 {
                     crate::log::alert(&format!("Pixtack couldn't save the image:\n\n{e:#}"));
                 }

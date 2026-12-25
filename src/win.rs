@@ -11,6 +11,30 @@ use eframe::egui;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hwnd(isize);
 
+// So a native dialog (Save as) can be owned by one of our windows: an unowned
+// dialog opens behind an always-on-top pin.
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for Hwnd {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let hwnd = std::num::NonZeroIsize::new(self.0)
+            .ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = raw_window_handle::Win32WindowHandle::new(hwnd);
+        // SAFETY: the window outlives the dialog, which is modal to it.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw.into()) })
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasDisplayHandle for Hwnd {
+    fn display_handle(
+        &self,
+    ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
+}
+
 impl Hwnd {
     /// The native window being created.
     pub fn of(cc: &eframe::CreationContext) -> Option<Hwnd> {
