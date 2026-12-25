@@ -6,6 +6,11 @@ to the internet is the optional update check below.
 - Screenshots stay on your PC. They only go where you put them: the clipboard, a file
   you save, or a pin on your screen.
 - Copy text (OCR) uses Windows' built-in text recognition, which runs on your PC.
+- **Recent captures:** while **Keep recent captures** is on (the default), your last
+  captures (50 unless you change it) are also kept as PNG files in
+  `%LOCALAPPDATA%\Pixtack\history`, so you can reopen them from the tray menu. They
+  never leave your PC. **Clear all** in that window, or deleting the folder, removes
+  them; turning the switch off stops new ones being kept.
 - Pixtack keeps its settings and an error log in `%APPDATA%\Pixtack`. They never leave
   your PC; you can send the log yourself when reporting a problem. Deleting the folder
   removes them.

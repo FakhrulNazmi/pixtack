@@ -544,11 +544,24 @@ pub(super) fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Re
 
     // The overlay is gone now, so dialogs/clipboard won't fight with it.
     let result = outcome.lock().unwrap().take();
+    // The capture goes where it was meant to first, then into the history.
     match result {
-        Some(Done::Image(Action::Copy, img)) => output::copy_to_clipboard(&img)?,
-        Some(Done::Image(Action::Save, img)) => output::save(&img, &settings)?,
-        Some(Done::Image(Action::Pin, img)) => output::spawn_pin(&img, None)?,
-        Some(Done::Pin(img, at)) => output::spawn_pin(&img, Some(at))?,
+        Some(Done::Image(Action::Copy, img)) => {
+            output::copy_to_clipboard(&img)?;
+            crate::history::record(&img, &settings);
+        }
+        Some(Done::Image(Action::Save, img)) => {
+            output::save(&img, &settings)?;
+            crate::history::record(&img, &settings);
+        }
+        Some(Done::Image(Action::Pin, img)) => {
+            output::spawn_pin(&img, None)?;
+            crate::history::record(&img, &settings);
+        }
+        Some(Done::Pin(img, at)) => {
+            output::spawn_pin(&img, Some(at))?;
+            crate::history::record(&img, &settings);
+        }
         Some(Done::Text(text)) => output::copy_text(&text)?,
         Some(Done::Scroll(job)) => job.spawn()?,
         // Scroll is always turned into Done::Scroll before the overlay closes.

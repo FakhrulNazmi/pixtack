@@ -26,6 +26,7 @@ struct Launcher {
     exe: std::path::PathBuf,
     running: Option<Child>,
     settings_window: Option<Child>,
+    history_window: Option<Child>,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -61,6 +62,23 @@ impl Launcher {
         }
     }
 
+    /// Open the Recent captures window, or bring it forward if it's open.
+    fn history(&mut self) {
+        let open = self
+            .history_window
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+        if open {
+            #[cfg(windows)]
+            bring_to_front(crate::history::TITLE);
+            return;
+        }
+        match Command::new(&self.exe).arg("history").spawn() {
+            Ok(child) => self.history_window = Some(child),
+            Err(e) => crate::log::error!("could not open recent captures: {e}"),
+        }
+    }
+
     #[cfg(windows)]
     fn settings_open(&mut self) -> bool {
         self.settings_window
@@ -75,6 +93,7 @@ impl Launcher {
 struct Registered {
     capture: Option<HotKey>,
     pin: Option<HotKey>,
+    history: Option<HotKey>,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -106,7 +125,16 @@ impl Registered {
         } else {
             one(&s.pin_hotkey)
         };
-        Registered { capture, pin }
+        let history = if s.history_hotkey == s.capture_hotkey || s.history_hotkey == s.pin_hotkey {
+            None
+        } else {
+            one(&s.history_hotkey)
+        };
+        Registered {
+            capture,
+            pin,
+            history,
+        }
     }
 
     /// Say which wanted hotkeys couldn't be registered (another app holds them).
@@ -114,6 +142,7 @@ impl Registered {
         let missing: Vec<String> = [
             (&s.capture_hotkey, self.capture.is_some(), "Capture"),
             (&s.pin_hotkey, self.pin.is_some(), "Pin clipboard"),
+            (&s.history_hotkey, self.history.is_some(), "Recent captures"),
         ]
         .into_iter()
         .filter(|(hk, ok, _)| !hk.is_none() && !ok)
@@ -129,7 +158,10 @@ impl Registered {
     }
 
     fn unregister(&mut self, manager: &GlobalHotKeyManager) {
-        for key in [self.capture.take(), self.pin.take()].into_iter().flatten() {
+        for key in [self.capture.take(), self.pin.take(), self.history.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = manager.unregister(key);
         }
     }
@@ -173,6 +205,7 @@ pub fn run() -> Result<()> {
         exe: std::env::current_exe()?,
         running: None,
         settings_window: None,
+        history_window: None,
     };
     let on_hotkey = |launcher: &mut Launcher, keys: &Registered, ev: GlobalHotKeyEvent| {
         if ev.state != HotKeyState::Pressed {
@@ -182,6 +215,8 @@ pub fn run() -> Result<()> {
             launcher.capture();
         } else if keys.pin.is_some_and(|k| k.id() == ev.id) {
             launcher.pin_clipboard();
+        } else if keys.history.is_some_and(|k| k.id() == ev.id) {
+            launcher.history();
         }
     };
     let rx = GlobalHotKeyEvent::receiver();
@@ -222,6 +257,11 @@ pub fn run() -> Result<()> {
 
         let capture_item = MenuItem::new(label("Capture", &settings.capture_hotkey), true, None);
         let pin_item = MenuItem::new(label("Pin clipboard", &settings.pin_hotkey), true, None);
+        let history_item = MenuItem::new(
+            label("Recent captures…", &settings.history_hotkey),
+            true,
+            None,
+        );
         let settings_item = MenuItem::new("Settings…", true, None);
         let restart_item = MenuItem::new("Restart", true, None);
         let quit_item = MenuItem::new("Quit", true, None);
@@ -229,6 +269,7 @@ pub fn run() -> Result<()> {
         menu.append_items(&[
             &capture_item,
             &pin_item,
+            &history_item,
             &PredefinedMenuItem::separator(),
             &settings_item,
             &restart_item,
@@ -304,9 +345,11 @@ pub fn run() -> Result<()> {
                     launcher.capture();
                 } else if ev.id == *pin_item.id() {
                     launcher.pin_clipboard();
+                } else if ev.id == *history_item.id() {
+                    launcher.history();
                 } else if ev.id == *settings_item.id() {
                     if launcher.settings_open() {
-                        bring_settings_to_front();
+                        bring_to_front(crate::settings_window::TITLE);
                     } else {
                         // Let go of the hotkeys while it's open, so pressing them
                         // in "Change" reaches the window instead of capturing.
@@ -334,6 +377,7 @@ pub fn run() -> Result<()> {
                 keys.report_missing(&settings);
                 capture_item.set_text(label("Capture", &settings.capture_hotkey));
                 pin_item.set_text(label("Pin clipboard", &settings.pin_hotkey));
+                history_item.set_text(label("Recent captures…", &settings.history_hotkey));
                 let mut tip = tooltip(&settings);
                 if update_tag.is_some() {
                     tip.push_str(" (update available)");
@@ -367,16 +411,13 @@ pub fn run() -> Result<()> {
     }
 }
 
-/// Show the already open Settings window instead of opening a second one.
+/// Show an already open window of ours (by title) instead of opening a second one.
 #[cfg(windows)]
-fn bring_settings_to_front() {
+fn bring_to_front(title: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
-    let title: Vec<u16> = crate::settings_window::TITLE
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if !hwnd.is_null() {

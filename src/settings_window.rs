@@ -65,6 +65,7 @@ fn hotkey_free(hk: &Hotkey) -> Result<(), String> {
 enum Which {
     Capture,
     Pin,
+    History,
 }
 
 struct Window {
@@ -110,6 +111,7 @@ impl Window {
         match which {
             Which::Capture => &mut self.s.capture_hotkey,
             Which::Pin => &mut self.s.pin_hotkey,
+            Which::History => &mut self.s.history_hotkey,
         }
     }
 
@@ -170,12 +172,15 @@ impl Window {
                 hk.key
             ));
         }
-        let (other, other_name) = match which {
-            Which::Capture => (&self.s.pin_hotkey, "Pin clipboard"),
-            Which::Pin => (&self.s.capture_hotkey, "Capture"),
-        };
-        if hk == other {
-            return Err(format!("{hk} is already used for {other_name}"));
+        let all = [
+            (Which::Capture, &self.s.capture_hotkey, "Capture"),
+            (Which::Pin, &self.s.pin_hotkey, "Pin clipboard"),
+            (Which::History, &self.s.history_hotkey, "Recent captures"),
+        ];
+        for (w, other, other_name) in all {
+            if w != which && hk == other {
+                return Err(format!("{hk} is already used for {other_name}"));
+            }
         }
         (self.check)(hk)
     }
@@ -287,6 +292,8 @@ impl Window {
             self.hotkey_row(ui, p, Which::Capture, "Capture");
             divider(ui, p);
             self.hotkey_row(ui, p, Which::Pin, "Pin clipboard");
+            divider(ui, p);
+            self.hotkey_row(ui, p, Which::History, "Recent captures");
         });
         if self.changing.is_some() {
             note(ui, "Esc = cancel, Backspace = no hotkey", p.sub);
@@ -355,6 +362,28 @@ impl Window {
             });
         });
         note(ui, crate::update::PRIVACY_NOTE, p.sub);
+
+        section(ui, p, "History", |ui| {
+            row(ui, p, "Keep recent captures", |ui| {
+                toggle(ui, p, &mut self.s.keep_history);
+            });
+            if self.s.keep_history {
+                divider(ui, p);
+                row(ui, p, "How many", |ui| {
+                    segmented(
+                        ui,
+                        p,
+                        &mut self.s.history_limit,
+                        &[(20, "20"), (50, "50"), (100, "100")],
+                    );
+                });
+            }
+        });
+        note(
+            ui,
+            "Kept on this PC only. Open them from the tray: Recent captures.",
+            p.sub,
+        );
 
         section(ui, p, "Pins", |ui| {
             row(ui, p, "Blue outline around pins", |ui| {
@@ -690,6 +719,23 @@ mod tests {
         run(&mut w, &ctx, vec![key(Key::F3, Modifiers::NONE)]);
         assert_eq!(w.s.capture_hotkey.to_string(), "F1", "F3 is Pin's");
         assert!(w.hotkey_error.as_deref().unwrap().contains("Pin clipboard"));
+
+        w.changing = Some(Which::Pin);
+        run(&mut w, &ctx, vec![key(Key::F1, Modifiers::CTRL)]);
+        assert_eq!(
+            w.s.pin_hotkey.to_string(),
+            "F3",
+            "Ctrl+F1 is Recent captures'"
+        );
+        assert!(w
+            .hotkey_error
+            .as_deref()
+            .unwrap()
+            .contains("Recent captures"));
+
+        w.changing = Some(Which::History);
+        run(&mut w, &ctx, vec![key(Key::H, Modifiers::ALT)]);
+        assert_eq!(w.s.history_hotkey.to_string(), "Alt+H");
 
         w.changing = Some(Which::Pin);
         run(&mut w, &ctx, vec![key(Key::Backspace, Modifiers::NONE)]);

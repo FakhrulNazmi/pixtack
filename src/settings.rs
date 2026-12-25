@@ -29,6 +29,8 @@ impl Format {
 pub struct Settings {
     pub capture_hotkey: Hotkey,
     pub pin_hotkey: Hotkey,
+    /// Opens the Recent captures window.
+    pub history_hotkey: Hotkey,
     /// Where saves go; empty = Pictures\Pixtack.
     pub save_folder: String,
     /// Ctrl+S saves straight into the folder instead of asking.
@@ -42,6 +44,10 @@ pub struct Settings {
     pub pin_border: bool,
     /// Ask GitHub once a day whether a newer version is out (see `update.rs`).
     pub check_updates: bool,
+    /// Keep the last captures in the history folder (see `history.rs`).
+    pub keep_history: bool,
+    /// How many captures the history keeps.
+    pub history_limit: u32,
 }
 
 impl Default for Settings {
@@ -49,6 +55,8 @@ impl Default for Settings {
         Self {
             capture_hotkey: Hotkey::key("F1"),
             pin_hotkey: Hotkey::key("F3"),
+            // F2 alone would block renaming in Explorer; Ctrl+F1 is rarely used.
+            history_hotkey: Hotkey::parse("Ctrl+F1").unwrap_or_default(),
             save_folder: String::new(),
             save_without_asking: false,
             format: Format::Png,
@@ -58,6 +66,8 @@ impl Default for Settings {
             remember_tool: true,
             pin_border: true,
             check_updates: true,
+            keep_history: true,
+            history_limit: 50,
         }
     }
 }
@@ -72,6 +82,10 @@ impl Settings {
             Value::Str(self.capture_hotkey.to_string()),
         );
         put("pin_hotkey", Value::Str(self.pin_hotkey.to_string()));
+        put(
+            "history_hotkey",
+            Value::Str(self.history_hotkey.to_string()),
+        );
         put("save_folder", Value::Str(self.save_folder.clone()));
         put("save_without_asking", Value::Bool(self.save_without_asking));
         put("format", Value::Str(self.format.ext().into()));
@@ -80,6 +94,8 @@ impl Settings {
         put("remember_tool", Value::Bool(self.remember_tool));
         put("pin_border", Value::Bool(self.pin_border));
         put("check_updates", Value::Bool(self.check_updates));
+        put("keep_history", Value::Bool(self.keep_history));
+        put("history_limit", Value::Int(self.history_limit as i64));
         out
     }
 
@@ -97,6 +113,7 @@ impl Settings {
         Settings {
             capture_hotkey: hotkey("capture_hotkey", d.capture_hotkey),
             pin_hotkey: hotkey("pin_hotkey", d.pin_hotkey),
+            history_hotkey: hotkey("history_hotkey", d.history_hotkey),
             save_folder: map
                 .get("save_folder")
                 .and_then(Value::str)
@@ -117,6 +134,11 @@ impl Settings {
             remember_tool: boolean("remember_tool", d.remember_tool),
             pin_border: boolean("pin_border", d.pin_border),
             check_updates: boolean("check_updates", d.check_updates),
+            keep_history: boolean("keep_history", d.keep_history),
+            history_limit: map
+                .get("history_limit")
+                .and_then(Value::int)
+                .map_or(d.history_limit, |n| n.clamp(5, 500) as u32),
         }
     }
 
@@ -604,6 +626,7 @@ mod tests {
         let s = Settings {
             capture_hotkey: Hotkey::parse("Ctrl+Shift+A").unwrap(),
             pin_hotkey: Hotkey::default(),
+            history_hotkey: Hotkey::parse("Alt+H").unwrap(),
             save_folder: r#"C:\Users\Me "Quoted"\Pictures"#.into(),
             save_without_asking: true,
             format: Format::Jpg,
@@ -612,6 +635,8 @@ mod tests {
             remember_tool: false,
             pin_border: false,
             check_updates: false,
+            keep_history: false,
+            history_limit: 20,
         };
         assert_eq!(Settings::from_text(&s.to_text()), s);
     }

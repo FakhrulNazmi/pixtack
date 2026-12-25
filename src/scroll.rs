@@ -353,11 +353,14 @@ pub fn run(args: &[String]) -> Result<()> {
     .map_err(|e| anyhow!("window error: {e}"))?;
 
     let finished = result.lock().unwrap().take();
-    match finished {
-        Some((Finish::Copy, shot)) => output::copy_to_clipboard(&shot)?,
-        Some((Finish::Save, shot)) => output::save(&shot, &crate::settings::Settings::load())?,
-        Some((Finish::Pin, shot)) => output::spawn_pin(&shot, Some(pin_at))?,
-        None => {}
+    let settings = crate::settings::Settings::load();
+    if let Some((how, shot)) = finished {
+        match how {
+            Finish::Copy => output::copy_to_clipboard(&shot)?,
+            Finish::Save => output::save(&shot, &settings)?,
+            Finish::Pin => output::spawn_pin(&shot, Some(pin_at))?,
+        }
+        crate::history::record(&shot, &settings);
     }
     Ok(())
 }

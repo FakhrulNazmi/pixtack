@@ -26,6 +26,7 @@ view while you work.
 - **Scrolling capture** of long pages
 - **Copy the text** out of a screenshot (OCR, offline)
 - **Pin the clipboard**: an image, a color code as a swatch, or text as a note
+- **Recent captures**: the last 50 are kept on your PC, to copy, pin, edit or save again
 - A 2.9 MB download: one exe, no installer, starts instantly, no account, nothing about
   you sent anywhere (the only connection is an optional daily update check, see
   [PRIVACY.md](PRIVACY.md))
@@ -68,8 +69,9 @@ under the **^** arrow if Windows hides it). Pixtack now waits in the background:
 
 - **F1**: take a screenshot
 - **F3**: pin whatever is on the clipboard (or, inside the editor, pin the selection)
+- **Ctrl+F1**: open Recent captures
 - **Tray icon**: left-click = screenshot; right-click = Capture, Pin clipboard,
-  Settings…, Restart, Quit
+  Recent captures…, Settings…, Restart, Quit
 
 The first time, a small welcome window shows these keys. Pixtack then starts when you
 sign in to Windows; the hotkeys and more can be changed in [Settings](#settings).
@@ -171,19 +173,28 @@ the **mouse wheel scrolls** it and **Ctrl + wheel** changes the tool size.
 Pins whatever is on the clipboard: an image as is, a color code (`#FF5733`,
 `rgb(255, 87, 51)`) as a swatch, any other text as a small note.
 
+**Recent captures**
+
+Every capture you copy, save or pin (scrolling captures too) is also kept in
+`%LOCALAPPDATA%\Pixtack\history`, the newest 50 by default. **Ctrl+F1** (or tray menu →
+**Recent captures…**) shows them: click one to copy it, or **Pin**, **Edit**, **Save…**,
+**Delete**. **Clear all** empties the history. Turn it off, or keep 20 or 100, in
+Settings → History.
+
 ## Settings
 
 Tray icon → right-click → **Settings…**
 
 | Setting | What it does |
 |---|---|
-| Hotkeys | Capture (F1) and Pin clipboard (F3). Click **Change**, press the new keys (e.g. Ctrl+Shift+A); Esc cancels, Backspace = no hotkey. Keys another app uses are refused. The pin key also pins the selection inside the editor |
+| Hotkeys | Capture (F1), Pin clipboard (F3) and Recent captures (Ctrl+F1). Click **Change**, press the new keys (e.g. Ctrl+Shift+A); Esc cancels, Backspace = no hotkey. Keys another app uses are refused. The pin key also pins the selection inside the editor |
 | Folder | where saves go (default: Pictures\Pixtack) |
 | Save without asking | Ctrl+S / Save icon saves straight into the folder as `Pixtack_<time>.png` and says where; otherwise the dialog opens in that folder |
 | Format | PNG or JPG (with quality). The clipboard is always PNG |
 | Start with Windows | starts Pixtack when you sign in (on by default; a `Pixtack` value under `HKCU\…\CurrentVersion\Run`, updated if the exe moves) |
 | Remember the last tool | the editor opens with the last tool, color, size and eraser mode |
 | Tell me when a new version is out | once a day, checks GitHub for the newest version number (nothing else is sent, see [PRIVACY.md](PRIVACY.md)). A newer one is announced once in a small window and stays in the tray menu as **Update available** |
+| Keep recent captures | keeps your last captures (20, 50 or 100) in `%LOCALAPPDATA%\Pixtack\history` for **Recent captures…** in the tray menu (on by default). Turning it off keeps what's there; **Clear all** in that window deletes it |
 | Blue outline around pins | new pins get a thin blue border (on by default). Untick it for borderless pins; right-click a pin to change just that one |
 
 **Save** applies everything straight away, new hotkeys included; **Cancel** changes

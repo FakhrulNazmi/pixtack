@@ -4,6 +4,7 @@
 #![allow(clippy::needless_range_loop, clippy::chunks_exact_to_as_chunks)]
 
 mod editor;
+mod history;
 mod hotkey;
 mod icon;
 mod log;
@@ -32,6 +33,7 @@ USAGE:
     pixtack pin <file.png> [x y]  pin an image on top of all windows (optionally at x, y)
     pixtack pin-clipboard   pin whatever is on the clipboard (image, text or color)
     pixtack settings        open the Settings window
+    pixtack history         open the Recent captures window
 ";
 
 fn main() -> Result<()> {
@@ -65,6 +67,7 @@ fn doing(command: &str) -> &'static str {
         "scroll" => "finish the scrolling capture",
         "edit" => "open the editor",
         "settings" => "open Settings",
+        "history" => "open Recent captures",
         "welcome" => "show the welcome window",
         "update" => "show the update window",
         _ => "start",
@@ -80,6 +83,7 @@ fn run(command: &str, args: &[String]) -> Result<()> {
         "scroll" => scroll::run(&args[2..]),
         "edit" => editor::run_edit(&args[2..]),
         "settings" => settings_window::run(),
+        "history" => history::run(),
         "welcome" => welcome::run_welcome(),
         "update" => welcome::run_update(args.get(2).map_or("", String::as_str)),
         "pin" => {
