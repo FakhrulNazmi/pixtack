@@ -216,10 +216,29 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             p.circle_filled(at(1.2, 0.0), 1.2, s.color); // the lead
         }
         Icon::Marker => {
-            // A wide, translucent stroke.
+            // A highlighter pen, tilted like the pencil, over the see-through
+            // stripe it just drew.
             let [r, g, b, _] = s.color.to_array();
-            let wide = Stroke::new(7.0_f32, Color32::from_rgba_unmultiplied(r, g, b, 110));
-            p.line_segment([pt(-7.0, 3.0), pt(7.0, -3.0)], wide);
+            let stripe = Stroke::new(5.0_f32, Color32::from_rgba_unmultiplied(r, g, b, 110));
+            p.line_segment([pt(-9.0, 8.0), pt(1.0, 8.0)], stripe);
+            let (dir, n) = (vec2(1.0, -1.0) / 2f32.sqrt(), vec2(1.0, 1.0) / 2f32.sqrt());
+            let tip = pt(-5.0, 6.0);
+            let at = |along: f32, side: f32| tip + dir * along + n * side;
+            let half = 3.5;
+            // Chisel tip (cut at a slant), a wider body, and the cap band.
+            p.add(egui::Shape::closed_line(
+                vec![
+                    at(0.0, -1.5),
+                    at(1.5, 1.5),
+                    at(5.0, half),
+                    at(17.0, half),
+                    at(17.0, -half),
+                    at(5.0, -half),
+                ],
+                s,
+            ));
+            p.line_segment([at(5.0, -half), at(5.0, half)], s);
+            p.line_segment([at(13.0, -half), at(13.0, half)], s);
         }
         Icon::MarkerFree => {
             // A wide, translucent wave: follows the mouse.
