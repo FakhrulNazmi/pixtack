@@ -4,6 +4,25 @@ What changed in each version of Pixtack. The newest is at the top. Releases are 
 [GitHub](https://github.com/FakhrulNazmi/pixtack/releases); each `## x.y.z` section
 becomes that release's notes.
 
+## 1.5.0
+
+- **Recent captures:** every capture you copy, save or pin (scrolling ones too) is also
+  kept on your PC, the last 50 by default. Press **Ctrl+F1** or pick **Recent captures…**
+  in the tray menu: click one to copy it, or pin, edit, save or delete it. Settings →
+  History turns it off or keeps 20 or 100. It never leaves your PC (see PRIVACY.md).
+- **Scrolling capture, faster and new look:** about 7× more frames a second, so you can
+  scroll much faster before "Too fast". Works in VS Code (its minimap no longer breaks
+  it). The panel is redesigned: rounded, a live size readout and progress bar, and
+  follows light or dark mode.
+- **Zoom bubble:** a new tool that shows a spot twice as big in a round lens beside it.
+  Click the spot, or drag from it to where the lens goes.
+- **Read QR code:** a new button copies what the QR codes in the selection say (a link,
+  Wi-Fi details…), offline.
+- **Marker: Freehand or Area.** A small bar under the Marker picks freehand highlighting
+  or dragging a see-through box over text. New pencil and highlighter icons.
+- **Undo a crop:** resizing the selection while marking up can now be undone.
+- **Fixed:** Save as from a pin's menu opened behind the pin.
+
 ## 1.4.0
 
 - **Welcome window:** the first time Pixtack starts, a small window says it's running in
