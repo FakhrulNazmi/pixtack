@@ -15,6 +15,8 @@ pub(super) enum Icon {
     Arrow,
     Pen,
     Marker,
+    MarkerFree,
+    MarkerArea,
     Eraser,
     EraseBrush,
     EraseArea,
@@ -193,20 +195,52 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             line(vec![pt(0.0, -7.0), pt(7.0, -7.0), pt(7.0, 0.0)]);
         }
         Icon::Pen => {
-            // A loose wave, like a freehand stroke.
-            let wave: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let x = -8.0 + i as f32;
-                    pt(x, 4.0 * (x * 0.45).sin())
-                })
-                .collect();
-            line(wave);
+            // A pencil, tip at the bottom left: body, sharpened end, lead.
+            let (dir, n) = (vec2(1.0, -1.0) / 2f32.sqrt(), vec2(1.0, 1.0) / 2f32.sqrt());
+            let tip = pt(-8.0, 8.0);
+            let at = |along: f32, side: f32| tip + dir * along + n * side;
+            let half = 3.0;
+            // Body with a flat end, and the cone down to the tip.
+            p.add(egui::Shape::closed_line(
+                vec![
+                    at(0.0, 0.0),
+                    at(6.0, -half),
+                    at(20.0, -half),
+                    at(20.0, half),
+                    at(6.0, half),
+                ],
+                s,
+            ));
+            p.line_segment([at(6.0, -half), at(6.0, half)], s); // where the wood starts
+            p.line_segment([at(17.0, -half), at(17.0, half)], s); // the eraser band
+            p.circle_filled(at(1.2, 0.0), 1.2, s.color); // the lead
         }
         Icon::Marker => {
             // A wide, translucent stroke.
             let [r, g, b, _] = s.color.to_array();
             let wide = Stroke::new(7.0_f32, Color32::from_rgba_unmultiplied(r, g, b, 110));
             p.line_segment([pt(-7.0, 3.0), pt(7.0, -3.0)], wide);
+        }
+        Icon::MarkerFree => {
+            // A wide, translucent wave: follows the mouse.
+            let [r, g, b, _] = s.color.to_array();
+            let wide = Stroke::new(5.0_f32, Color32::from_rgba_unmultiplied(r, g, b, 110));
+            let wave: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let x = -6.0 + i as f32;
+                    pt(x, 3.0 * (x * 0.55).sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(wave, wide));
+        }
+        Icon::MarkerArea => {
+            // A translucent box with a few "text" lines through it.
+            let [r, g, b, _] = s.color.to_array();
+            let r_ = Rect::from_center_size(c, vec2(16.0, 10.0));
+            p.rect_filled(r_, 1.5, Color32::from_rgba_unmultiplied(r, g, b, 90));
+            let thin = Stroke::new(1.2_f32, s.color);
+            p.line_segment([pt(-6.0, -2.0), pt(6.0, -2.0)], thin);
+            p.line_segment([pt(-6.0, 2.0), pt(3.0, 2.0)], thin);
         }
         Icon::Text => {
             p.text(
@@ -494,10 +528,13 @@ impl Editor {
     pub(super) fn set_shape(&mut self, ellipse: bool) {
         self.ellipse = ellipse;
         let picks = self.picks();
-        let change = |m: &Mark| matches!(m, Mark::Rect { ellipse: e, .. } if *e != ellipse);
+        let change = |m: &Mark| matches!(m, Mark::Rect { ellipse: e, .. } if *e != ellipse && !is_highlight(m));
         if picks.iter().any(|&i| change(&self.marks[i])) {
             self.snapshot();
             for i in picks {
+                if !change(&self.marks[i]) {
+                    continue;
+                }
                 if let Mark::Rect { ellipse: e, .. } = &mut self.marks[i] {
                     *e = ellipse;
                 }
@@ -509,10 +546,13 @@ impl Editor {
     pub(super) fn set_fill(&mut self, filled: bool) {
         self.filled = filled;
         let picks = self.picks();
-        let change = |m: &Mark| matches!(m, Mark::Rect { filled: f, .. } if *f != filled);
+        let change = |m: &Mark| matches!(m, Mark::Rect { filled: f, .. } if *f != filled && !is_highlight(m));
         if picks.iter().any(|&i| change(&self.marks[i])) {
             self.snapshot();
             for i in picks {
+                if !change(&self.marks[i]) {
+                    continue;
+                }
                 if let Mark::Rect { filled: f, .. } = &mut self.marks[i] {
                     *f = filled;
                 }

@@ -75,6 +75,14 @@ pub(super) fn ellipse_points(r: Rect) -> Vec<Pos2> {
 
 /// Shift while drawing: `b` moved so a→b is a square's diagonal (`square`) or a
 /// line at a multiple of 45°, kept inside `sel`.
+/// A Marker mark: a translucent stroke or box (other marks are opaque).
+pub(super) fn is_highlight(m: &Mark) -> bool {
+    match m {
+        Mark::Pen { color, .. } | Mark::Rect { color, .. } => color.a() < 255,
+        _ => false,
+    }
+}
+
 pub(super) fn constrain(a: Pos2, b: Pos2, square: bool, sel: Rect) -> Pos2 {
     let d = b - a;
     let v = if square {

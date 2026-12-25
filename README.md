@@ -111,6 +111,7 @@ icon to see its name and shortcut.
 | Edit existing text | **Text** tool, click the text |
 | Text | **Text** tool, click and type; Enter = new line, Esc or click away to finish |
 | Text style | the small bar under **Text**: plain, outlined, or on a box, so text stays readable on busy screenshots. Also changes the selected text |
+| Highlight | **Marker**, then pick a mode in the small bar under it: **Freehand** (wave icon: follows the mouse) or **Area** (box icon: drag a box, it's covered in see-through colour) |
 | Hide info | **Mosaic** or **Blur**, drag over the area (slider = strength) |
 | Erase | **Eraser**, then pick a mode in the small bar under it: **Brush** (dot icon: drag over things; the circle shows its size, wheel = size) or **Area** (rectangle icon: drag a rectangle; everything inside goes). Wipes drawings and parts of mosaic/blur, back to the original screenshot. Only affects what was drawn before it; undo brings it back |
 | Change size | mouse wheel (thickness, text size 13–200 pt, eraser size, or mosaic/blur strength), also right after drawing |

@@ -24,6 +24,8 @@ use toolbar::*;
 pub use capture::{editor_is_open, request_pin, run, run_edit};
 
 const ACCENT: Color32 = Color32::from_rgb(0, 174, 255);
+/// How opaque the Marker's strokes and boxes are (of 255).
+const HIGHLIGHT_ALPHA: u8 = 100;
 const HANDLE_RADIUS: f32 = 6.0; // bend dot on lines/arrows
 const GRIP: f32 = 4.0; // half-size of the selection's resize squares
                        // Text sizes: the size setting 1–12 gives 13–200 pt (see `text_size_for`),
@@ -274,6 +276,8 @@ struct Editor {
     tall: Option<f32>,
     /// Eraser mode: drag a rectangle (true) or a round brush (false).
     eraser_area: bool,
+    /// The Marker highlights a dragged box (true) or follows the mouse (false).
+    marker_area: bool,
     /// The Shape tool draws ellipses (true) or rectangles (false).
     ellipse: bool,
     /// The Shape tool draws filled shapes (true) or outlines (false).
@@ -344,6 +348,7 @@ impl Editor {
             f3_down: true, // ignore an F3 that is already held when we open
             tall: None,
             eraser_area: false,
+            marker_area: false,
             ellipse: false,
             filled: false,
             text_style: TextStyle::Plain,
@@ -370,6 +375,7 @@ impl Editor {
         self.color = Color32::from_rgba_unmultiplied(r, g, b, a);
         self.width = st.width;
         self.eraser_area = st.eraser_area;
+        self.marker_area = st.marker_area;
         self.ellipse = st.ellipse;
         self.filled = st.filled;
         self.text_style = TextStyle::from_name(&st.text_style).unwrap_or(TextStyle::Plain);
@@ -387,6 +393,7 @@ impl Editor {
             color: self.color.to_srgba_unmultiplied(),
             width: self.width,
             eraser_area: self.eraser_area,
+            marker_area: self.marker_area,
             ellipse: self.ellipse,
             filled: self.filled,
             text_style: self.text_style.name().to_owned(),
@@ -870,12 +877,17 @@ impl Editor {
         self.picked = Some(i);
         let Some(m) = self.marks.get(i) else { return };
         let (width, color) = match m {
-            Mark::Rect { width, color, .. } | Mark::Line { width, color, .. } => (*width, *color),
-            Mark::Pen { width, color, .. } if color.a() < 255 => {
-                // Marker: drawn 4x wider and translucent.
+            Mark::Rect { width, color, .. } | Mark::Pen { width, color, .. } if color.a() < 255 => {
+                // Marker (a stroke or a box): translucent, a stroke 4x wider.
                 let [r, g, b, _] = color.to_srgba_unmultiplied();
-                (width / 4.0, Color32::from_rgb(r, g, b))
+                let w = if matches!(m, Mark::Pen { .. }) {
+                    width / 4.0
+                } else {
+                    *width
+                };
+                (w, Color32::from_rgb(r, g, b))
             }
+            Mark::Rect { width, color, .. } | Mark::Line { width, color, .. } => (*width, *color),
             Mark::Pen { width, color, .. } => (*width, *color),
             Mark::Text { size, color, .. } => (width_for_text(*size), *color),
             Mark::Effect { kind, strength, .. } => {
@@ -912,7 +924,19 @@ impl Editor {
     fn restyle_mark(&mut self, i: usize, size: bool, color: bool) {
         let (w, c, text_size) = (self.width, self.color, self.text_size());
         let [r, g, b, _] = c.to_srgba_unmultiplied();
+        let highlight = Color32::from_rgba_unmultiplied(r, g, b, HIGHLIGHT_ALPHA);
         match &mut self.marks[i] {
+            // A Marker box stays translucent.
+            Mark::Rect {
+                width, color: mc, ..
+            } if mc.a() < 255 => {
+                if size {
+                    *width = w;
+                }
+                if color {
+                    *mc = highlight;
+                }
+            }
             Mark::Rect {
                 width, color: mc, ..
             }
@@ -934,11 +958,7 @@ impl Editor {
                     *width = if marker { w * 4.0 } else { w };
                 }
                 if color {
-                    *mc = if marker {
-                        Color32::from_rgba_unmultiplied(r, g, b, 100)
-                    } else {
-                        c
-                    };
+                    *mc = if marker { highlight } else { c };
                 }
             }
             Mark::Text {
@@ -1074,10 +1094,23 @@ impl Editor {
             },
             Tool::Marker => {
                 let [r, g, b, _] = color.to_srgba_unmultiplied();
-                Mark::Pen {
-                    points: vec![p],
-                    color: Color32::from_rgba_unmultiplied(r, g, b, 100),
-                    width: width * 4.0,
+                let color = Color32::from_rgba_unmultiplied(r, g, b, HIGHLIGHT_ALPHA);
+                if self.marker_area {
+                    // Area: a see-through box over what you drag across.
+                    Mark::Rect {
+                        a: p,
+                        b: p,
+                        color,
+                        width,
+                        ellipse: false,
+                        filled: true,
+                    }
+                } else {
+                    Mark::Pen {
+                        points: vec![p],
+                        color,
+                        width: width * 4.0,
+                    }
                 }
             }
             Tool::Eraser if self.eraser_area => Mark::EraseArea { a: p, b: p },

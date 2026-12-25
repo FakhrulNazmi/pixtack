@@ -152,6 +152,8 @@ pub struct State {
     pub color: [u8; 4],
     pub width: f32,
     pub eraser_area: bool,
+    /// The Marker highlights a dragged box instead of following the mouse.
+    pub marker_area: bool,
     /// The Shape tool draws ellipses.
     pub ellipse: bool,
     /// The Shape tool draws filled shapes.
@@ -167,11 +169,12 @@ impl State {
         let [r, g, b, a] = self.color;
         format!(
             "# What the Pixtack editor remembers between captures.\n\
-             tool = {}\ncolor = \"#{r:02X}{g:02X}{b:02X}{a:02X}\"\nwidth = {}\neraser_area = {}\n\
+             tool = {}\ncolor = \"#{r:02X}{g:02X}{b:02X}{a:02X}\"\nwidth = {}\neraser_area = {}\nmarker_area = {}\n\
              ellipse = {}\nfilled = {}\ntext_style = {}\nrecent_colors = \"{}\"\n",
             Value::Str(self.tool.clone()).to_text(),
             self.width,
             self.eraser_area,
+            self.marker_area,
             self.ellipse,
             self.filled,
             Value::Str(self.text_style.clone()).to_text(),
@@ -192,6 +195,10 @@ impl State {
             width: map.get("width")?.float()?.clamp(1.0, 12.0) as f32,
             eraser_area: map
                 .get("eraser_area")
+                .and_then(Value::bool)
+                .unwrap_or(false),
+            marker_area: map
+                .get("marker_area")
                 .and_then(Value::bool)
                 .unwrap_or(false),
             ellipse: map.get("ellipse").and_then(Value::bool).unwrap_or(false),
@@ -701,6 +708,7 @@ mod tests {
             color: [255, 40, 40, 255],
             width: 4.5,
             eraser_area: true,
+            marker_area: true,
             ellipse: true,
             filled: true,
             text_style: "Box".into(),

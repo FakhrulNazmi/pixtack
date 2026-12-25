@@ -865,6 +865,7 @@ fn tool_state_round_trip() {
     ed.color = Color32::from_rgb(1, 2, 3);
     ed.width = 7.5;
     ed.eraser_area = true;
+    ed.marker_area = true;
     let st = ed.state();
     let mut other = editor();
     other.restore(&State::from_text(&st.to_text()).unwrap());
@@ -872,6 +873,57 @@ fn tool_state_round_trip() {
     assert_eq!(other.color, Color32::from_rgb(1, 2, 3));
     assert_eq!(other.width, 7.5);
     assert!(other.eraser_area);
+    assert!(other.marker_area);
+}
+
+#[test]
+fn the_marker_highlights_freehand_or_a_dragged_box() {
+    let ctx = ctx();
+    let mut ed = editing_editor(&ctx);
+    ed.tool = Tool::Marker;
+    ed.color = Color32::from_rgb(255, 220, 0);
+    // Freehand: a translucent stroke along the mouse.
+    mouse_drag(&mut ed, &ctx, pos2(120.0, 150.0), pos2(300.0, 170.0));
+    let Some(Mark::Pen { points, color, .. }) = ed.marks.last() else {
+        panic!("no freehand stroke")
+    };
+    assert!(points.len() > 2 && color.a() < 255);
+
+    // Area: a translucent filled box over the dragged rectangle.
+    ed.marker_area = true;
+    mouse_drag(&mut ed, &ctx, pos2(150.0, 200.0), pos2(350.0, 230.0));
+    let Some(
+        m @ Mark::Rect {
+            a,
+            b,
+            filled: true,
+            ellipse: false,
+            ..
+        },
+    ) = ed.marks.last().cloned()
+    else {
+        panic!("no highlight box")
+    };
+    assert!(is_highlight(&m));
+    assert_eq!((a, b), (pos2(150.0, 200.0), pos2(350.0, 230.0)));
+
+    // Recolored, it stays see-through; the Shape options leave it alone.
+    let i = ed.marks.len() - 1;
+    ed.pick(i);
+    assert_eq!(ed.color.a(), 255, "the toolbar shows the solid colour");
+    ed.color = Color32::from_rgb(0, 200, 80);
+    ed.restyle_picked(10.0, false, true);
+    assert!(is_highlight(&ed.marks[i]));
+    ed.set_shape(true);
+    ed.set_fill(false);
+    assert!(matches!(
+        ed.marks[i],
+        Mark::Rect {
+            filled: true,
+            ellipse: false,
+            ..
+        }
+    ));
 }
 
 #[test]

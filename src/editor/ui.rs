@@ -785,6 +785,7 @@ impl Editor {
             };
 
             let mut eraser_btn: Option<Rect> = None;
+            let mut marker_btn: Option<Rect> = None;
             let mut color_btn: Option<Rect> = None;
             let mut text_btn: Option<Rect> = None;
             let mut shape_btn: Option<Rect> = None;
@@ -811,7 +812,11 @@ impl Editor {
                                 (Tool::Line, Icon::Line, "Line: drag the middle dot to bend (Shift: straight)"),
                                 (Tool::Arrow, Icon::Arrow, "Arrow: drag the middle dot to bend (Shift: straight)"),
                                 (Tool::Pen, Icon::Pen, "Pen"),
-                                (Tool::Marker, Icon::Marker, "Marker (highlighter)"),
+                                (
+                                    Tool::Marker,
+                                    Icon::Marker,
+                                    "Marker (highlighter): Freehand or Area, the options under this button",
+                                ),
                                 (
                                     Tool::Eraser,
                                     Icon::Eraser,
@@ -826,6 +831,9 @@ impl Editor {
                                 let resp = icon_toggle(ui, icon, tip, self.tool == t);
                                 if t == Tool::Eraser {
                                     eraser_btn = Some(resp.rect);
+                                }
+                                if t == Tool::Marker {
+                                    marker_btn = Some(resp.rect);
                                 }
                                 if t == Tool::Text {
                                     text_btn = Some(resp.rect);
@@ -855,7 +863,9 @@ impl Editor {
                                 }
                                 color_btn = Some(resp.rect);
                             }
-                            if !(self.tool == Tool::Eraser && self.eraser_area) {
+                            let area_tool = (self.tool == Tool::Eraser && self.eraser_area)
+                                || (self.tool == Tool::Marker && self.marker_area);
+                            if !area_tool {
                                 ui.spacing_mut().slider_width = 64.0;
                                 ui.add(
                                     egui::Slider::new(&mut self.width, 1.0..=12.0)
@@ -904,11 +914,40 @@ impl Editor {
                     });
             }
 
+            // ---- marker options: Freehand or Area, right under (or above) its button ----
+            if let (Tool::Marker, Some(btn)) = (self.tool, marker_btn) {
+                let bar = bar.response.rect;
+                let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
+                    (Align2::CENTER_TOP, pos2(btn.center().x, bar.max.y + 4.0))
+                } else {
+                    (Align2::CENTER_BOTTOM, pos2(btn.center().x, bar.min.y - 4.0))
+                };
+                egui::Area::new(egui::Id::new("pixtack-marker-options"))
+                    .order(egui::Order::Foreground)
+                    .pivot(pivot)
+                    .fixed_pos(at)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let area = self.marker_area;
+                                let free_tip = "Freehand: highlight along the mouse";
+                                if icon_toggle(ui, Icon::MarkerFree, free_tip, !area).clicked() {
+                                    self.marker_area = false;
+                                }
+                                let area_tip = "Area: drag a box over what to highlight";
+                                if icon_toggle(ui, Icon::MarkerArea, area_tip, area).clicked() {
+                                    self.marker_area = true;
+                                }
+                            });
+                        });
+                    });
+            }
+
             // ---- shapes: under the Shape button, with that tool or a shape picked ----
-            let picked_shape = self
-                .picks()
-                .into_iter()
-                .any(|i| matches!(self.marks[i], Mark::Rect { .. }));
+            let picked_shape = self.picks().into_iter().any(|i| {
+                matches!(self.marks[i], Mark::Rect { .. }) && !is_highlight(&self.marks[i])
+            });
             if let (true, Some(btn)) = (self.tool == Tool::Rect || picked_shape, shape_btn) {
                 let bar = bar.response.rect;
                 let (pivot, at) = if bar.max.y + 4.0 + ICON_BTN + 16.0 < screen.max.y {
