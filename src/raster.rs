@@ -125,6 +125,32 @@ fn blend(shot: &mut Shot, x: i32, y: i32, color: [u8; 4], coverage: f32) {
     shot.rgba[i + 3] = 255;
 }
 
+/// A round lens: the circle of radius `r` around `center` shows `from` around
+/// `src` (pixels of `from`), `zoom` times bigger, with a smooth edge.
+pub fn magnify(shot: &mut Shot, from: &Shot, center: [f32; 2], r: f32, src: [f32; 2], zoom: f32) {
+    let [cx, cy] = center;
+    let (ya, yb) = ((cy - r).floor().max(0.0) as i32, (cy + r).ceil() as i32);
+    let (xa, xb) = ((cx - r).floor().max(0.0) as i32, (cx + r).ceil() as i32);
+    let (fw, fh) = (from.width as i32, from.height as i32);
+    if fw == 0 || fh == 0 {
+        return;
+    }
+    for y in ya..yb.min(shot.height as i32) {
+        for x in xa..xb.min(shot.width as i32) {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let coverage = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+            if coverage <= 0.0 {
+                continue;
+            }
+            let sx = ((src[0] + dx / zoom).floor() as i32).clamp(0, fw - 1);
+            let sy = ((src[1] + dy / zoom).floor() as i32).clamp(0, fh - 1);
+            let i = ((sy * fw + sx) * 4) as usize;
+            let c = [from.rgba[i], from.rgba[i + 1], from.rgba[i + 2], 255];
+            blend(shot, x, y, c, coverage);
+        }
+    }
+}
+
 /// Fill [x0, x1) × [y0, y1) with a straight-alpha color.
 pub fn fill_rect(shot: &mut Shot, x0: u32, y0: u32, x1: u32, y1: u32, color: [u8; 4]) {
     for y in y0..y1.min(shot.height) {

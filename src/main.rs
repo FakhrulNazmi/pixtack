@@ -11,6 +11,7 @@ mod log;
 mod ocr;
 mod output;
 mod pin;
+mod qr;
 mod raster;
 mod scroll;
 mod settings;

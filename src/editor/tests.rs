@@ -1882,3 +1882,144 @@ fn write_readme_demo() {
         output::save_png(&ed.render(), &out.join(format!("frame_{i}.png"))).unwrap();
     }
 }
+
+#[test]
+fn read_qr_copies_what_the_code_says_and_closes() {
+    let ctx = ctx();
+    let (w, h) = (300u32, 240u32);
+    let mut rgba = vec![255u8; (w * h * 4) as usize];
+    let code = qrcode::QrCode::new(b"WIFI:S:Office;T:WPA;P:secret;;").unwrap();
+    let n = code.width() as u32;
+    for (k, c) in code.to_colors().iter().enumerate() {
+        if *c == qrcode::Color::Dark {
+            let (cx, cy) = (k as u32 % n, k as u32 / n);
+            for d in 0..16 {
+                let (px, py) = (60 + cx * 4 + d % 4, 40 + cy * 4 + d / 4);
+                let i = ((py * w + px) * 4) as usize;
+                rgba[i..i + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+    }
+    let outcome = Arc::new(Mutex::new(None));
+    let mut ed = Editor::new(
+        Shot {
+            width: w,
+            height: h,
+            rgba,
+        },
+        Vec::new(),
+        outcome.clone(),
+    );
+    drive(&mut ed, &ctx, vec![]);
+    let full = Rect::from_min_size(ed.origin, vec2(w as f32, h as f32) / ed.scale);
+    ed.selection = Some(full);
+    ed.editing = true;
+    ed.read_qr(&ctx);
+    assert!(ed.close_at.is_some());
+    let Some(Done::Text(text)) = outcome.lock().unwrap().take() else {
+        panic!("nothing copied")
+    };
+    assert_eq!(text, "WIFI:S:Office;T:WPA;P:secret;;");
+
+    // A selection without a code says so and stays open.
+    let mut ed = editing_editor(&ctx);
+    ed.read_qr(&ctx);
+    assert!(ed.close_at.is_none());
+    assert_eq!(ed.notice.as_ref().unwrap().0, "No QR code found");
+}
+
+#[test]
+fn a_zoom_bubble_shows_the_spot_twice_as_big() {
+    let ctx = ctx();
+    // A white screen with one 4 × 4 red square at (100, 60).
+    let (w, h) = (300u32, 200u32);
+    let mut rgba = vec![255u8; (w * h * 4) as usize];
+    for y in 60..64 {
+        for x in 100..104 {
+            let i = ((y * w + x) * 4) as usize;
+            rgba[i..i + 3].copy_from_slice(&[255, 0, 0]);
+        }
+    }
+    let mut ed = Editor::new(
+        Shot {
+            width: w,
+            height: h,
+            rgba,
+        },
+        Vec::new(),
+        Arc::new(Mutex::new(None)),
+    );
+    drive(&mut ed, &ctx, vec![]);
+    let to_pt = |x: f32, y: f32| ed.origin + vec2(x, y) / ed.scale;
+    ed.selection = Some(Rect::from_min_max(
+        to_pt(0.0, 0.0),
+        to_pt(w as f32, h as f32),
+    ));
+    ed.editing = true;
+    ed.tool = Tool::Magnify;
+    ed.width = 2.0;
+
+    // A click on the square: the lens goes up-right, or wherever it fits.
+    let spot = to_pt(102.0, 62.0);
+    let mut m = ed.new_mark(spot).unwrap();
+    ed.place_bubble(&mut m);
+    let Mark::Magnify {
+        src, pos, radius, ..
+    } = m
+    else {
+        panic!()
+    };
+    assert_eq!(src, spot);
+    assert!(pos.distance(src) > radius, "the lens sits beside the spot");
+    assert!(
+        ed.selection.unwrap().shrink(radius).contains(pos),
+        "and inside the selection"
+    );
+    ed.push_mark(m);
+
+    // Exported: the lens centre shows the red square, 2x bigger (8 px across).
+    let out = ed.render();
+    let px = |p: Pos2| {
+        (
+            (p.x - ed.origin.x) * ed.scale,
+            (p.y - ed.origin.y) * ed.scale,
+        )
+    };
+    let (cx, cy) = px(pos);
+    let (cx, cy) = (cx as u32, cy as u32);
+    assert_eq!(pixel(&out, cx, cy), [255, 0, 0, 255]);
+    assert_eq!(
+        pixel(&out, cx + 3, cy),
+        [255, 0, 0, 255],
+        "2x: 4 px of red each way"
+    );
+    assert_eq!(pixel(&out, cx + 6, cy), [255, 255, 255, 255]);
+    // The size setting changes the lens.
+    ed.pick(0);
+    ed.width = 8.0;
+    ed.restyle_picked(5.0, true, false);
+    assert!(matches!(ed.marks[0], Mark::Magnify { radius, .. } if radius == magnify_radius(8.0)));
+}
+
+#[test]
+fn cropping_by_dragging_the_selection_can_be_undone() {
+    let ctx = ctx();
+    let mut ed = editing_editor(&ctx);
+    let before = ed.selection.unwrap();
+    // Drag the bottom-right corner in: crop.
+    ed.drag = ed.begin_drag(&ctx, before, before.right_bottom());
+    assert!(matches!(ed.drag, Drag::Resize(_)));
+    ed.continue_drag(pos2(300.0, 220.0), ctx.screen_rect());
+    ed.end_drag();
+    let cropped = ed.selection.unwrap();
+    assert_eq!(cropped.max, pos2(300.0, 220.0));
+    ed.undo();
+    assert_eq!(ed.selection, Some(before), "undo brings the crop back");
+    ed.redo();
+    assert_eq!(ed.selection, Some(cropped));
+    // Grabbing a corner without moving it adds no undo step.
+    let steps = ed.history.len();
+    ed.drag = ed.begin_drag(&ctx, cropped, cropped.right_bottom());
+    ed.end_drag();
+    assert_eq!(ed.history.len(), steps);
+}

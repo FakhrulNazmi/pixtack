@@ -16,6 +16,7 @@ jpeg-encoder = "0.6"            # JPG saving (much smaller than image's "jpeg" f
 global-hotkey = "0.6"           # F1 hotkey for daemon mode
 device_query = "2"              # mouse position (which monitor to capture)
 ab_glyph = "0.2"                # draws text into the exported image
+rqrr = "0.11"                   # reads QR codes in a screenshot (pure Rust, offline)
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.27.0"
@@ -33,6 +34,8 @@ strip = true
 [dev-dependencies]
 # Only the icon tests read and write .ico files.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
+# Makes QR codes for the QR reading tests.
+qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

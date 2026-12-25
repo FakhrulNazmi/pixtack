@@ -19,6 +19,10 @@ impl Editor {
             Tool::Text => (self.text_size(), format!("{:.0} pt", self.text_size())),
             Tool::Marker => (self.width * 4.0, format!("{:.1}", self.width)),
             Tool::Step => (step_radius(self.width) * 2.0, format!("{:.1}", self.width)),
+            Tool::Magnify => (
+                magnify_radius(self.width) * 2.0,
+                format!("{:.1}", self.width),
+            ),
             Tool::Eraser => (self.width * ERASER_SCALE, format!("{:.1}", self.width)),
             Tool::Mosaic | Tool::Blur => (
                 self.width * 2.0 + 6.0,
@@ -539,6 +543,11 @@ impl Editor {
                                         self.push_mark(m);
                                         self.pick(self.marks.len() - 1);
                                     }
+                                    (Tool::Magnify, Some(mut m)) => {
+                                        self.place_bubble(&mut m);
+                                        self.push_mark(m);
+                                        self.pick(self.marks.len() - 1);
+                                    }
                                     _ => self.unpick(),
                                 },
                             }
@@ -827,6 +836,12 @@ impl Editor {
                                 (Tool::Mosaic, Icon::Mosaic, "Mosaic: pixelate an area"),
                                 (Tool::Blur, Icon::Blur, "Blur an area"),
                                 (Tool::Step, Icon::Step, "Numbered steps: click to add 1, 2, 3…"),
+                                (
+                                    Tool::Magnify,
+                                    Icon::Magnify,
+                                    "Zoom bubble: click a spot to show it bigger, \
+                                     or drag from it to where the bubble goes",
+                                ),
                             ] {
                                 let resp = icon_toggle(ui, icon, tip, self.tool == t);
                                 if t == Tool::Eraser {
@@ -1034,7 +1049,7 @@ impl Editor {
 
             // ---- action icons, in a column to the right of the selection ----
             let col_w = ICON_BTN + 12.0;
-            let icons = if crate::ocr::AVAILABLE { 8.0 } else { 7.0 };
+            let icons = if crate::ocr::AVAILABLE { 9.0 } else { 8.0 };
             let col_h = icons * (ICON_BTN + 4.0) + 2.0 * 9.0 + 12.0;
             let top = sel
                 .min
@@ -1083,6 +1098,11 @@ impl Editor {
                             {
                                 action = Some(Action::Ocr);
                             }
+                            if icon_button(ui, Icon::Qr, "Read QR code: copy what it says")
+                                .clicked()
+                            {
+                                action = Some(Action::Qr);
+                            }
                             ui.separator();
                             if icon_button(ui, Icon::Cancel, "Cancel (Esc)").clicked() {
                                 cancel = true;
@@ -1102,6 +1122,8 @@ impl Editor {
             self.finish(ctx, None);
         } else if matches!(action, Some(Action::Ocr)) {
             self.start_ocr(ctx);
+        } else if matches!(action, Some(Action::Qr)) {
+            self.read_qr(ctx);
         } else if action.is_some() {
             self.finish(ctx, action);
         }

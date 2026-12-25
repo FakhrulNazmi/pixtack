@@ -24,7 +24,7 @@ view while you work.
   shape or several at once
 - **Pin** it to the screen, zoom it, move it, edit it again later
 - **Scrolling capture** of long pages
-- **Copy the text** out of a screenshot (OCR, offline)
+- **Copy the text** out of a screenshot (OCR, offline), or **read a QR code** in it
 - **Pin the clipboard**: an image, a color code as a swatch, or text as a note
 - **Recent captures**: the last 50 are kept on your PC, to copy, pin, edit or save again
 - A 2.9 MB download: one exe, no installer, starts instantly, no account, nothing about
@@ -96,11 +96,12 @@ icon to see its name and shortcut.
 
 | Action | Key / mouse |
 |---|---|
-| Resize region | drag the white squares on its edges/corners |
+| Resize region (crop) | drag the white squares on its edges/corners; while marking up, this crops the image (Ctrl+Z undoes it) |
 | Move region | **Move** tool (default), drag inside |
 | Nudge region | arrow keys = 1 px, Shift+arrows = 10 px |
 | Resize region by pixel | Ctrl+arrows (Shift for 10 px). With a box selected, Ctrl+arrows resize the box instead |
 | Shapes | Shape (rectangle or ellipse, outline or filled: pick in the small bar under it) / Line / Arrow / Pen / Marker, drag inside the region |
+| Zoom bubble | **Zoom** tool (magnifying glass): click a spot to show it twice as big in a round lens beside it, or drag from the spot to where the lens goes. The size slider / wheel sets the lens size |
 | Numbered steps | **Numbered steps** tool (circle with a 1): click to drop 1, 2, 3…; drag to place it exactly. A new step is one higher than the highest so far |
 | Squares, circles, straight lines | hold **Shift** while drawing a rectangle, ellipse, line or arrow (lines snap to 45°) |
 | Bend a line or arrow | drag the white dot in its middle |
@@ -120,11 +121,12 @@ icon to see its name and shortcut.
 | Resize / recolor a mark | the mark you just drew stays selected (blue dashed box); click any other mark to select it. Then the mouse wheel, size slider or color button change it. Click empty space to deselect |
 | Colors | click the color button: 10 ready colors in one click, your last 3 custom colors, and **Custom…** for any color |
 | Color picker while editing | hold **Alt** to show the magnifier, Alt+C to copy |
-| Undo / Redo | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); moves, bends, deletes and text edits too |
+| Undo / Redo | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); moves, bends, deletes, text edits and crops too |
 | Copy & close | Enter, Ctrl+C, or double-click |
 | Save (PNG or JPG) | Ctrl+S |
 | Pin to screen | F3 |
 | Copy the text in it (OCR) | **Text** icon (corners around a T), or Ctrl+T |
+| Read a QR code | **QR** icon: copies what the QR code(s) in the selection say (a link, Wi-Fi details…), offline |
 | Scrolling capture | **Scroll** icon (see below) |
 | Cancel | Esc or right-click. With marks selected, the first Esc only deselects them |
 

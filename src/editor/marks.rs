@@ -159,6 +159,14 @@ pub(super) enum Mark {
     Erase { points: Vec<Pos2>, width: f32 },
     /// The eraser in Area mode: wipes everything earlier inside the rectangle.
     EraseArea { a: Pos2, b: Pos2 },
+    /// A zoom bubble: a round lens at `pos` (radius `radius`) showing the
+    /// screenshot around `src`, `ZOOM` times bigger, linked to a ring at `src`.
+    Magnify {
+        src: Pos2,
+        pos: Pos2,
+        radius: f32,
+        color: Color32,
+    },
     /// A numbered step: a filled circle of radius `size` with `n` in it.
     Step {
         pos: Pos2,
@@ -372,7 +380,32 @@ pub(super) fn translate_mark(m: &mut Mark, d: Vec2) {
             points.iter_mut().for_each(|p| *p += d)
         }
         Mark::Text { pos, .. } | Mark::Step { pos, .. } => *pos += d,
+        Mark::Magnify { src, pos, .. } => {
+            *src += d;
+            *pos += d;
+        }
     }
+}
+
+/// How much a zoom bubble enlarges.
+pub(super) const ZOOM: f32 = 2.0;
+
+/// The zoom bubble's radius for the size setting `w` (1–12), and back.
+pub(super) fn magnify_radius(w: f32) -> f32 {
+    20.0 + w * 6.0
+}
+pub(super) fn magnify_width(radius: f32) -> f32 {
+    (radius - 20.0) / 6.0
+}
+
+/// The line between a zoom bubble's two rings, if they don't overlap.
+pub(super) fn magnify_link(src: Pos2, pos: Pos2, radius: f32) -> Option<[Pos2; 2]> {
+    let d = pos - src;
+    let r_src = radius / ZOOM;
+    (d.length() > radius + r_src).then(|| {
+        let n = d.normalized();
+        [src + n * r_src, pos - n * radius]
+    })
 }
 
 pub(super) fn text_rect(ctx: &egui::Context, pos: Pos2, text: &str, size: f32) -> Rect {
@@ -469,6 +502,9 @@ pub(super) fn mark_hit(ctx: &egui::Context, m: &Mark, p: Pos2) -> bool {
             .contains(p),
         Mark::Effect { a, b, .. } => Rect::from_two_pos(*a, *b).contains(p),
         Mark::Step { pos, size, .. } => pos.distance(p) <= size + SLACK,
+        Mark::Magnify {
+            src, pos, radius, ..
+        } => pos.distance(p) <= *radius + SLACK || src.distance(p) <= radius / ZOOM + SLACK,
         Mark::Erase { .. } | Mark::EraseArea { .. } => false, // invisible: can't be grabbed
     }
 }
@@ -540,6 +576,14 @@ pub(super) fn mark_bounds(ctx: &egui::Context, m: &Mark) -> Rect {
         Mark::Erase { points, width } => around(points, *width),
         Mark::EraseArea { a, b } => Rect::from_two_pos(*a, *b),
         Mark::Step { pos, size, .. } => Rect::from_center_size(*pos, Vec2::splat(size * 2.0)),
+        Mark::Magnify {
+            src, pos, radius, ..
+        } => Rect::from_center_size(*pos, Vec2::splat(radius * 2.0))
+            .union(Rect::from_center_size(
+                *src,
+                Vec2::splat(radius / ZOOM * 2.0),
+            ))
+            .expand(1.5),
     }
 }
 
@@ -583,6 +627,47 @@ pub(super) fn paint_mark(p: &Painter, mark: &Mark, under: Underlay) {
         }
         Mark::Erase { points, width } => {
             p.add(erase_mesh(points, width / 2.0, under));
+        }
+        Mark::Magnify {
+            src,
+            pos,
+            radius,
+            color,
+        } => {
+            let (tex, full) = under;
+            let uv = |q: Pos2| {
+                pos2(
+                    (q.x - full.min.x) / full.width(),
+                    (q.y - full.min.y) / full.height(),
+                )
+            };
+            let thin = Stroke::new(2.0_f32, *color);
+            if let Some(link) = magnify_link(*src, *pos, *radius) {
+                p.line_segment(link, thin);
+            }
+            p.circle_stroke(*src, radius / ZOOM, thin);
+            // The lens: the screenshot around `src`, drawn bigger in a circle.
+            let mut mesh = egui::Mesh::with_texture(tex);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: *pos,
+                uv: uv(*src),
+                color: Color32::WHITE,
+            });
+            const SIDES: u32 = 64;
+            for k in 0..=SIDES {
+                let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+                let dir = vec2(a.cos(), a.sin());
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: *pos + dir * *radius,
+                    uv: uv(*src + dir * (radius / ZOOM)),
+                    color: Color32::WHITE,
+                });
+                if k > 0 {
+                    mesh.add_triangle(0, k, k + 1);
+                }
+            }
+            p.add(mesh);
+            p.circle_stroke(*pos, *radius, Stroke::new(3.0_f32, *color));
         }
         Mark::EraseArea { a, b } => {
             let (tex, full) = under;

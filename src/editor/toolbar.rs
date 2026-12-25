@@ -35,6 +35,8 @@ pub(super) enum Icon {
     Cancel,
     Copy,
     Ocr,
+    Qr,
+    Magnify,
 }
 
 /// A square button with a hand-drawn icon (no icon font needed).
@@ -441,6 +443,35 @@ pub(super) fn draw_icon(p: &Painter, c: Pos2, icon: Icon, s: Stroke) {
             }
             line(vec![pt(-4.0, -4.0), pt(4.0, -4.0)]);
             line(vec![pt(0.0, -4.0), pt(0.0, 4.5)]);
+        }
+        Icon::Magnify => {
+            // A magnifying glass with a plus in its lens.
+            let c0 = pt(-2.0, -2.0);
+            p.circle_stroke(c0, 6.0, s);
+            p.line_segment(
+                [c0 + vec2(4.3, 4.3), pt(8.0, 8.0)],
+                Stroke::new(s.width + 1.0, s.color),
+            );
+            p.line_segment([c0 - vec2(3.0, 0.0), c0 + vec2(3.0, 0.0)], s);
+            p.line_segment([c0 - vec2(0.0, 3.0), c0 + vec2(0.0, 3.0)], s);
+        }
+        Icon::Qr => {
+            // Three finder squares and a few dots: a QR code.
+            for (x, y) in [(-8.0, -8.0), (2.0, -8.0), (-8.0, 2.0)] {
+                p.rect_stroke(Rect::from_min_size(pt(x, y), vec2(6.0, 6.0)), 0.5, s);
+                p.rect_filled(
+                    Rect::from_min_size(pt(x + 2.0, y + 2.0), vec2(2.0, 2.0)),
+                    0.0,
+                    s.color,
+                );
+            }
+            for (x, y) in [(3.0, 3.0), (6.0, 3.0), (3.0, 6.0), (6.0, 6.0), (4.5, 4.5)] {
+                p.rect_filled(
+                    Rect::from_center_size(pt(x, y), vec2(2.0, 2.0)),
+                    0.0,
+                    s.color,
+                );
+            }
         }
         Icon::Cancel => {
             line(vec![pt(-6.0, -6.0), pt(6.0, 6.0)]);

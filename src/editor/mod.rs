@@ -52,11 +52,12 @@ enum Tool {
     Text,
     Mosaic,
     Blur,
-    Step, // numbered circles: 1, 2, 3…
+    Step,    // numbered circles: 1, 2, 3…
+    Magnify, // zoom bubble: a part of the screenshot shown bigger
 }
 
 impl Tool {
-    const ALL: [Tool; 11] = [
+    const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Rect,
         Tool::Line,
@@ -68,6 +69,7 @@ impl Tool {
         Tool::Mosaic,
         Tool::Blur,
         Tool::Step,
+        Tool::Magnify,
     ];
 
     /// The name stored in `state.toml`.
@@ -84,6 +86,7 @@ impl Tool {
             Tool::Mosaic => "Mosaic",
             Tool::Blur => "Blur",
             Tool::Step => "Step",
+            Tool::Magnify => "Zoom",
         }
     }
 
@@ -147,6 +150,13 @@ enum Drag {
     },
 }
 
+/// One undo step: the marks, and the selection (resizing it crops the image).
+#[derive(Clone, PartialEq)]
+struct Snap {
+    marks: Vec<Mark>,
+    selection: Option<Rect>,
+}
+
 struct Typing {
     pos: Pos2,
     text: String,
@@ -183,6 +193,7 @@ enum Action {
     Pin,
     Scroll,
     Ocr, // handled inside the editor, never turned into a Done
+    Qr,  // same
 }
 
 /// What to do once the overlay has closed.
@@ -236,8 +247,8 @@ struct Editor {
     width: f32,
     marks: Vec<Mark>,
     /// Undo history: snapshots of `marks` before each change, and the redo side.
-    history: Vec<Vec<Mark>>,
-    future: Vec<Vec<Mark>>,
+    history: Vec<Snap>,
+    future: Vec<Snap>,
     /// The mark last clicked or moved (Delete removes it, arrow keys nudge it).
     picked: Option<usize>,
     /// More picked marks besides `picked` (Shift+click, Shift+drag, Ctrl+A);
@@ -410,8 +421,12 @@ impl Editor {
     fn pan(&mut self, d: Vec2) {
         let shift_mark = |m: &mut Mark| translate_mark(m, d);
         self.marks.iter_mut().for_each(shift_mark);
-        self.history.iter_mut().flatten().for_each(shift_mark);
-        self.future.iter_mut().flatten().for_each(shift_mark);
+        for snap in self.history.iter_mut().chain(self.future.iter_mut()) {
+            snap.marks.iter_mut().for_each(shift_mark);
+            if let Some(sel) = snap.selection.as_mut() {
+                *sel = sel.translate(d);
+            }
+        }
         if let Drag::MoveMark { last, .. } = &mut self.drag {
             *last += d;
         }
@@ -578,6 +593,7 @@ impl Editor {
             Some(Mark::Effect { kind, strength, .. }) => *strength = effect_strength(*kind, w),
             Some(Mark::Erase { width, .. }) => *width = w * ERASER_SCALE,
             Some(Mark::Step { size, .. }) => *size = step_radius(w),
+            Some(Mark::Magnify { radius, .. }) => *radius = magnify_radius(w),
             _ => {}
         }
     }
@@ -626,6 +642,30 @@ impl Editor {
         });
         self.ocr_job = Some(rx);
         self.notice = Some(("Reading text…".to_owned(), f64::INFINITY));
+    }
+
+    /// Read the QR codes in the selection: copy what they say and close, like OCR.
+    fn read_qr(&mut self, ctx: &egui::Context) {
+        if self.close_at.is_some() || self.selection.is_none() {
+            return;
+        }
+        self.commit_text();
+        if self.effects_dirty {
+            self.rebuild_effects(ctx);
+        }
+        let now = ctx.input(|i| i.time);
+        let found = crate::qr::decode(&self.render());
+        if found.is_empty() {
+            self.notice = Some(("No QR code found".to_owned(), now + 1.5));
+            return;
+        }
+        let what = match found.len() {
+            1 => "Copied the QR code".to_owned(),
+            n => format!("Copied {n} QR codes"),
+        };
+        self.notice = Some((what, now + 0.7));
+        self.close_at = Some(now + 0.7);
+        *self.outcome.lock().unwrap() = Some(Done::Text(found.join("\n")));
     }
 
     fn poll_ocr(&mut self, ctx: &egui::Context, now: f64) {
@@ -730,15 +770,22 @@ impl Editor {
     // ---------- history ----------
 
     /// Remember the marks as they are now, before changing them.
+    fn snap(&self) -> Snap {
+        Snap {
+            marks: self.marks.clone(),
+            selection: self.selection,
+        }
+    }
+
     fn snapshot(&mut self) {
-        self.history.push(self.marks.clone());
+        self.history.push(self.snap());
         self.future.clear();
     }
 
     /// Drop the last snapshot if nothing actually changed since it (e.g. a click
     /// on a mark without moving it).
     fn drop_snapshot_if_unchanged(&mut self) {
-        if self.history.last() == Some(&self.marks) {
+        if self.history.last() == Some(&self.snap()) {
             self.history.pop();
         }
     }
@@ -757,7 +804,8 @@ impl Editor {
 
     fn undo(&mut self) {
         if let Some(prev) = self.history.pop() {
-            let cur = std::mem::replace(&mut self.marks, prev);
+            let cur = self.snap();
+            self.restore_snap(prev);
             self.future.push(cur);
             self.after_history_jump();
         }
@@ -765,9 +813,18 @@ impl Editor {
 
     fn redo(&mut self) {
         if let Some(next) = self.future.pop() {
-            let cur = std::mem::replace(&mut self.marks, next);
+            let cur = self.snap();
+            self.restore_snap(next);
             self.history.push(cur);
             self.after_history_jump();
+        }
+    }
+
+    fn restore_snap(&mut self, s: Snap) {
+        self.marks = s.marks;
+        // A selection only comes back while editing (there always is one then).
+        if s.selection.is_some() {
+            self.selection = s.selection;
         }
     }
 
@@ -776,8 +833,8 @@ impl Editor {
         // Mosaic/blur live in the pixels, so rebuild them if there are any.
         let has_effect = |ms: &[Mark]| ms.iter().any(|m| matches!(m, Mark::Effect { .. }));
         if has_effect(&self.marks)
-            || self.history.last().is_some_and(|m| has_effect(m))
-            || self.future.last().is_some_and(|m| has_effect(m))
+            || self.history.last().is_some_and(|s| has_effect(&s.marks))
+            || self.future.last().is_some_and(|s| has_effect(&s.marks))
         {
             self.effects_dirty = true;
         }
@@ -900,6 +957,7 @@ impl Editor {
             Mark::Erase { width, .. } => (width / ERASER_SCALE, self.color),
             Mark::EraseArea { .. } => (self.width, self.color),
             Mark::Step { size, color, .. } => ((size - 8.0) / 2.0, *color), // inverse of step_radius
+            Mark::Magnify { radius, color, .. } => (magnify_width(*radius), *color),
         };
         self.width = width.clamp(1.0, 12.0);
         self.color = color;
@@ -997,7 +1055,47 @@ impl Editor {
                     *mc = c;
                 }
             }
+            Mark::Magnify {
+                radius, color: mc, ..
+            } => {
+                if size {
+                    *radius = magnify_radius(w);
+                }
+                if color {
+                    *mc = c;
+                }
+            }
         }
+    }
+
+    /// A zoom bubble just clicked (not dragged out): put the lens up and to the
+    /// right of the spot, or wherever it fits inside the selection.
+    fn place_bubble(&self, m: &mut Mark) {
+        let (
+            Mark::Magnify {
+                src, pos, radius, ..
+            },
+            Some(sel),
+        ) = (m, self.selection)
+        else {
+            return;
+        };
+        if pos.distance(*src) > *radius / ZOOM {
+            return; // dragged to where it should go
+        }
+        let gap = *radius * 1.6;
+        let tries = [
+            vec2(gap, -gap),
+            vec2(-gap, -gap),
+            vec2(gap, gap),
+            vec2(-gap, gap),
+        ];
+        let fits = |c: Pos2| sel.shrink(*radius).contains(c);
+        *pos = tries
+            .iter()
+            .map(|d| *src + *d)
+            .find(|c| fits(*c))
+            .unwrap_or(*src + tries[0]);
     }
 
     /// Topmost mark under `p`, if any.
@@ -1136,6 +1234,12 @@ impl Editor {
                 color,
                 size: step_radius(width),
             },
+            Tool::Magnify => Mark::Magnify {
+                src: p,
+                pos: p,
+                radius: magnify_radius(width),
+                color,
+            },
         })
     }
 
@@ -1225,6 +1329,10 @@ impl Editor {
             }
         }
         if let Some(e) = grip_at(sel, o) {
+            // While editing, resizing the selection crops the image: one undo step.
+            if self.editing {
+                self.snapshot();
+            }
             return Drag::Resize(e);
         }
         // The eraser wipes over marks instead of grabbing them.
@@ -1398,6 +1506,7 @@ impl Editor {
                     }
                     Some(Mark::Effect { b, .. }) | Some(Mark::EraseArea { b, .. }) => *b = p,
                     Some(Mark::Step { pos, .. }) => *pos = p, // dragged into place
+                    Some(Mark::Magnify { pos, .. }) => *pos = p, // the lens follows the mouse
                     Some(Mark::Line { a, b, mid, .. }) => {
                         let p = if shift {
                             constrain(*a, p, false, sel)
@@ -1441,6 +1550,9 @@ impl Editor {
         if let Drag::ResizeText { index, .. } = self.drag {
             self.pick(index); // show the new size in the toolbar
         }
+        if let (Drag::Resize(_), true) = (self.drag, self.editing) {
+            self.drop_snapshot_if_unchanged();
+        }
         if let Drag::MoveMark { index, .. }
         | Drag::ResizeMark { index, .. }
         | Drag::ResizeText { index, .. }
@@ -1457,7 +1569,8 @@ impl Editor {
             }
         }
         if let Drag::Draw = self.drag {
-            if let Some(m) = self.current.take() {
+            if let Some(mut m) = self.current.take() {
+                self.place_bubble(&mut m);
                 let tiny = match &m {
                     Mark::Rect { a, b, .. }
                     | Mark::Effect { a, b, .. }

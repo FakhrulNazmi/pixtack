@@ -565,7 +565,7 @@ pub(super) fn run_with(cap: Capture, preset: Option<[f32; 4]>, tall: bool) -> Re
         Some(Done::Text(text)) => output::copy_text(&text)?,
         Some(Done::Scroll(job)) => job.spawn()?,
         // Scroll is always turned into Done::Scroll before the overlay closes.
-        Some(Done::Image(Action::Scroll | Action::Ocr, _)) => {}
+        Some(Done::Image(Action::Scroll | Action::Ocr | Action::Qr, _)) => {}
         None => {}
     }
     Ok(())

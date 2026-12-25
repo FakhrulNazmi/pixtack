@@ -378,6 +378,34 @@ impl Editor {
                         raster::draw_text(&mut out, font, &text, x - w / 2.0, y - h / 2.0, px, c);
                     }
                 }
+                Mark::Magnify {
+                    src,
+                    pos,
+                    radius,
+                    color,
+                } => {
+                    let c = color.to_srgba_unmultiplied();
+                    // The screenshot (with mosaic/blur, without marks), in its own pixels.
+                    let [sx, sy] = to_px(*src);
+                    let from = [sx + x0 as f32, sy + y0 as f32];
+                    raster::magnify(&mut out, self.shot(), to_px(*pos), radius * s, from, ZOOM);
+                    let ring = |at: Pos2, r: f32| -> Vec<[f32; 2]> {
+                        let mut pts: Vec<[f32; 2]> =
+                            ellipse_points(Rect::from_center_size(at, Vec2::splat(r * 2.0)))
+                                .into_iter()
+                                .map(to_px)
+                                .collect();
+                        if let Some(first) = pts.first().copied() {
+                            pts.push(first);
+                        }
+                        pts
+                    };
+                    if let Some([a, b]) = magnify_link(*src, *pos, *radius) {
+                        raster::stroke_polyline(&mut out, &[to_px(a), to_px(b)], 2.0 * s, c);
+                    }
+                    raster::stroke_polyline(&mut out, &ring(*src, radius / ZOOM), 2.0 * s, c);
+                    raster::stroke_polyline(&mut out, &ring(*pos, *radius), 3.0 * s, c);
+                }
                 Mark::Effect { .. } => {} // already baked into self.shot
                 Mark::Erase { points, width } => {
                     let pts: Vec<[f32; 2]> = points.iter().copied().map(to_px).collect();
